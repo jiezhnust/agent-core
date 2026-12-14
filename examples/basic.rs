@@ -1,0 +1,39 @@
+//! 无设备、无 API Key 的演示：用预设响应展示真实 Agent 消息流。
+//! 这里没有调用 LLM，也没有控制真实手机。
+use agent_core::{run, Message, Model, ModelReply, Tool};
+
+struct DemoModel;
+
+impl Model for DemoModel {
+    fn reply(&mut self, messages: &[Message], _tools: &[Tool]) -> Result<ModelReply, String> {
+        match messages.last() {
+            Some(Message::User(task)) => {
+                println!("User: {task}");
+                println!("Model: call read_page");
+                Ok(ModelReply::CallTool {
+                    name: "read_page".to_owned(),
+                    arguments: String::new(),
+                })
+            }
+            Some(Message::ToolResult { result, .. }) => {
+                println!("Tool result: {result:?}");
+                Ok(ModelReply::FinalAnswer(format!("Observed page: {result:?}")))
+            }
+            _ => Err("Unexpected conversation".to_owned()),
+        }
+    }
+}
+
+fn main() -> Result<(), String> {
+    let tools = [Tool {
+        name: "read_page",
+        description: "Read the current page",
+        execute: |_| Ok("Demo page: Home".to_owned()),
+    }];
+
+    let messages = run("What is on the current page?", &mut DemoModel, &tools, 4)?;
+    if let Some(Message::Assistant(answer)) = messages.last() {
+        println!("Final answer: {answer}");
+    }
+    Ok(())
+}

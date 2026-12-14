@@ -1,0 +1,41 @@
+<svg role="img" aria-label="Agent Core 目标架构" xmlns="http://www.w3.org/2000/svg" width="1200" height="1010" viewBox="0 0 1200 1010"><defs><style>text{font-family:'Microsoft YaHei','Noto Sans SC',sans-serif;fill:#21343d}.title{font-size:29px;font-weight:700}.h{font-size:20px;font-weight:700}.t{font-size:16px}.s{font-size:14px;fill:#62747b}.arrow{fill:none;stroke:#547983;stroke-width:2;marker-end:url(#a)}</style><marker id="a" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto"><path d="M0 0L7 4L0 8" fill="none" stroke="#547983" stroke-width="1.5"/></marker></defs><rect width="1200" height="1010" fill="#fafbf9"/><text x="45" y="53" class="title">04 · 开发视图</text><text x="45" y="85" class="t">代码与依赖方向：各宿主固定核心版本，平台与业务依赖保持在共享库外</text>
+<rect x="300" y="125" width="600" height="100" rx="6" fill="#f3f6f5" stroke="#c7d3d5" stroke-width="1.5"/>
+<text x="320" y="157" class="h">jiezhnust/agent-core · 共享 Rust 库</text>
+<text x="320" y="187" class="t">Cargo 构建；公开 Rust API；仅依赖约定的 Rust 能力与注入接口</text>
+<rect x="45" y="270" width="535" height="190" rx="6" fill="#fff" stroke="#c7d3d5" stroke-width="1.5"/>
+<text x="65" y="302" class="h">核心源码与契约（建议目录）</text>
+<text x="65" y="332" class="t">src/lib.rs  公共 API、数据类型、核心实现</text>
+<text x="65" y="357" class="t">Cargo.toml  包配置；逐步拆分核心模块</text>
+<text x="65" y="382" class="t">tests/  假模型与假工具，验证失败与预算边界</text>
+<text x="65" y="407" class="t">docs/  架构、接口契约与学习说明</text>
+<rect x="620" y="270" width="535" height="190" rx="6" fill="#fff" stroke="#c7d3d5" stroke-width="1.5"/>
+<text x="640" y="302" class="h">参考宿主与验证（同一核心仓）</text>
+<text x="640" y="332" class="t">examples/host/  核心接入与日志展示</text>
+<text x="640" y="357" class="t">adapters/host/  模型 HTTP 与存储参考实现</text>
+<text x="640" y="382" class="t">通过注入工具验证通用闭环，不内置业务流程</text>
+<text x="640" y="407" class="t">模拟仅用于可重复测试；真实任务另行验证</text>
+<path d="M450 225V270" class="arrow"/>
+<path d="M750 225V270" class="arrow"/>
+<rect x="45" y="540" width="535" height="185" rx="6" fill="#f3f6f5" stroke="#c7d3d5" stroke-width="1.5"/>
+<text x="65" y="572" class="h">宿主工程 A · 示例：鸿蒙应用</text>
+<text x="65" y="602" class="t">通过 Native / C ABI 调用 agent-core</text>
+<text x="65" y="627" class="t">ArkTS UI、系统生命周期、网络与存储适配</text>
+<text x="65" y="652" class="t">手机操作工具、理财技能与报告页面</text>
+<text x="65" y="677" class="t">以 Git submodule 固定核心 commit</text>
+<rect x="620" y="540" width="535" height="185" rx="6" fill="#f8faf9" stroke="#c7d3d5" stroke-width="1.5"/>
+<text x="640" y="572" class="h">宿主工程 B · 示例：ESP32 固件</text>
+<text x="640" y="602" class="t">将 agent-core 作为 ESP-IDF 组件编译</text>
+<text x="640" y="627" class="t">FreeRTOS 调度、Wi-Fi / HTTPS、Flash 适配</text>
+<text x="640" y="652" class="t">手机观察与控制通道、板级配置</text>
+<text x="640" y="677" class="t">以 Git submodule 固定核心 commit</text>
+<path d="M200 540V500H25V175H300" class="arrow"/>
+<text x="45" y="491" class="s">依赖 / 编译链接核心</text>
+<path d="M1000 540V500H1175V175H900" class="arrow"/>
+<text x="910" y="491" class="s">依赖 / 编译链接核心</text>
+<rect x="45" y="785" width="1110" height="130" rx="6" fill="#fff" stroke="#c7d3d5" stroke-width="1.5"/>
+<text x="65" y="817" class="h">依赖与发布规则</text>
+<text x="65" y="847" class="t">业务脚本留在宿主；核心提供工具与技能机制。通用 Lua 适配按需单独引入，不强制所有宿主携带。</text>
+<text x="65" y="872" class="t">先在电脑验证核心，再由各端验证升级；两端不必同时更新，公共 API 变化需明确版本。</text>
+<text x="65" y="897" class="t">Rust 核心作为库编译进鸿蒙应用或 ESP32 固件，不是必须单独部署的服务。</text>
+<text x="45" y="966" class="s">以上为建议的仓库结构与目标依赖；当前已有最小 Rust 循环与电脑演示，其他模块待实现。</text>
+</svg>
