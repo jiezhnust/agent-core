@@ -1,6 +1,9 @@
 //! 最小 Agent：模型决定下一步，宿主执行工具，核心记录消息并继续。
 //! 不包含网络、设备或业务实现。
 
+#[cfg(feature = "openai")]
+pub mod providers;
+
 /// 提交给模型的完整对话。工具调用与结果也属于对话。
 #[derive(Debug, PartialEq)]
 pub enum Message {

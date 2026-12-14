@@ -4,4 +4,8 @@ version = "0.1.0"
 edition = "2021"
 description = "A small, platform-independent agent loop"
 
+[features]
+openai = ["dep:serde_json"]
+
 [dependencies]
+serde_json = { version = "1", optional = true }

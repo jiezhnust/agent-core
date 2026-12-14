@@ -4,9 +4,11 @@
 
 当前阶段：最小同步工具循环。架构图描述后续目标，不表示模块已经全部实现。
 
+后续工作见[待实现清单](TODO.md)，包含模型协议、网络接入、流式响应、多工具调用及上下文等能力。
+
 ## 第一课：最小工具循环
 
-阅读顺序：[核心](src/lib.rs) → [电脑演示](examples/basic.rs)。无第三方依赖。
+阅读顺序：[核心](src/lib.rs) → [电脑演示](examples/basic.rs)。默认核心无第三方依赖；可选 OpenAI 协议模块使用 `serde_json`。
 
 ```sh
 cargo run --example basic
@@ -18,6 +20,21 @@ cargo test
 演示使用预设模型响应与虚拟页面，不调用真实模型或手机。目的是先看清消息流；后续由宿主替换模型与工具实现，接入真实场景。
 
 本版使用 Rust 标准库、同步调用和文本参数，没有系统提示词配置、JSON Schema、流式输出、取消、上下文压缩或持久化。循环上限不能中断正在执行的模型或工具调用。错误返回暂不携带中间轨迹。尚未验证鸿蒙或 ESP32 构建。
+
+## 第二课：最小模型协议转换
+
+阅读 [providers/openai.rs](src/providers/openai.rs)。仅包含两个函数：
+
+- `build_request()`：将用户和助手消息转换为 OpenAI 兼容 Chat Completions 请求 JSON。
+- `parse_response()`：将完整、正常结束的文本响应转换为 `ModelReply::FinalAnswer`。
+
+```sh
+cargo test --features openai
+```
+
+模块通过 `openai` feature 按需开启，不引入 HTTP 客户端，也未接入真实模型。当前明确拒绝工具消息、工具调用响应、拒绝回答、截断输出和无效响应；下一步再支持工具协议及调用 ID。它尚不能直接替代第一课的 `Model` 实现。
+
+协议参考：[Chat Completions API](https://developers.openai.com/api/reference/resources/chat)。这里只实现明确声明的子集，不承诺完整兼容。
 
 ## 架构视图
 
