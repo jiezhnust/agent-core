@@ -31,3 +31,35 @@ impl From<ModelReply> for ModelResponse {
         Self { reply, usage: None }
     }
 }
+
+/// 模型服务声明的容量，不是本次请求的实际用量。
+#[derive(Debug, PartialEq)]
+pub struct ModelLimits {
+    pub context_window: u64,
+    pub max_output_tokens: u64,
+}
+
+impl ModelLimits {
+    /// 宿主选择输出预留与安全余量；不直接将窗口当作输入预算。
+    pub fn input_budget(&self, reserved_output: u64, margin: u64) -> Result<u64, String> {
+        if reserved_output == 0 || reserved_output > self.max_output_tokens {
+            return Err("Invalid reserved output tokens".into());
+        }
+        self.context_window.checked_sub(reserved_output)
+            .and_then(|remaining| remaining.checked_sub(margin))
+            .filter(|remaining| *remaining > 0)
+            .ok_or_else(|| "No room for input tokens".into())
+    }
+}
+
+#[cfg(test)]
+mod limit_tests {
+    use super::*;
+    #[test]
+    fn budget_reserves_output_and_margin() {
+        let limits = ModelLimits { context_window: 1000, max_output_tokens: 200 };
+        assert_eq!(limits.input_budget(100, 50).unwrap(), 850);
+        assert!(limits.input_budget(201, 0).is_err());
+        assert!(limits.input_budget(100, 900).is_err());
+    }
+}

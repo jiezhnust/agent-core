@@ -13,6 +13,7 @@ dependencies = [
  "agent-core",
  "agent-openai-adapter",
  "reqwest",
+ "serde_json",
 ]
 
 [[package]]

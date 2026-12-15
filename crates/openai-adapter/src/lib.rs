@@ -293,3 +293,30 @@ mod tests {
         assert!(build_request("example-model", &messages).is_err());
     }
 }
+
+/// /models 的容量扩展不是所有 OpenAI 兼容服务都支持；缺失时明确报错。
+pub fn parse_model_limits(body: &str, model: &str) -> Result<agent_core::ModelLimits, String> {
+    let value: Value = serde_json::from_str(body).map_err(|_| "Invalid models JSON")?;
+    let entries = value["data"].as_array().ok_or("Missing models data")?;
+    let mut matching = entries.iter().filter(|entry| entry["id"].as_str() == Some(model));
+    let entry = matching.next().ok_or("Model not found in metadata")?;
+    if matching.next().is_some() { return Err("Duplicate model metadata".into()); }
+    let positive = |key: &str| entry[key].as_u64().filter(|v| *v > 0)
+        .ok_or_else(|| format!("Missing or invalid model metadata: {key}"));
+    Ok(agent_core::ModelLimits {
+        context_window: positive("context_window")?,
+        max_output_tokens: positive("max_output_tokens")?,
+    })
+}
+
+#[cfg(test)]
+mod metadata_tests {
+    use super::*;
+    #[test]
+    fn exact_model_and_explicit_capabilities_are_required() {
+        let body = r#"{"data":[{"id":"demo","context_window":1000,"max_output_tokens":200}]}"#;
+        assert_eq!(parse_model_limits(body, "demo").unwrap().context_window, 1000);
+        assert!(parse_model_limits(body, "other").is_err());
+        assert!(parse_model_limits(r#"{"data":[{"id":"demo"}]}"#, "demo").is_err());
+    }
+}

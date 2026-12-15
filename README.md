@@ -14,6 +14,29 @@ crates/openai-adapter  共享模型协议转换 → core
 hosts/desktop          桌面配置、HTTP、工具与演示 → core + adapter
 ```
 
+### 依赖关系
+
+```mermaid
+flowchart BT
+    Core["核心 · agent-core<br/>Model 接口、消息类型、执行循环、上下文"]
+    Adapter["模型协议适配层 · agent-openai-adapter<br/>core 数据与模型服务 JSON 协议互转"]
+    Host["宿主 · agent-desktop<br/>配置、HTTP、工具、组装启动"]
+
+    Adapter -->|使用核心数据类型| Core
+    Host -->|实现 Model，调用 run| Core
+    Host -->|调用协议转换函数| Adapter
+```
+
+箭头表示代码依赖：使用方指向被依赖方。core 位于上方，不依赖模型协议适配层或宿主。
+
+- **core** 定义 `Model` 接口与通用数据类型，负责 agent 执行流程。
+- **模型协议适配层** 辅助宿主实现 core 接口，只负责协议数据转换，不负责 HTTP，也不直接实现 `Model`。
+- **宿主** 同时依赖两者：其中的 `HttpModel` 组合协议转换与 HTTP，实现 `Model`，再由宿主创建实例并注入 core。
+
+运行时：宿主调用 `run()` → core 调用 `Model::reply()` → 宿主的 `HttpModel` 使用协议适配层构造请求、发送 HTTP、解析响应 → core 根据回复继续执行。代码依赖方向与运行时调用方向不同。
+
+当前只有桌面宿主；未来鸿蒙、ESP32 宿主可以复用 core 与模型协议适配层，提供各自的网络和工具实现。
+
 core 内部由 `lib.rs` 统一导出，`message.rs` 定义消息，`model.rs` 定义模型接口与回复，`tool.rs` 定义工具，`runner.rs` 实现循环；`context/mod.rs` 管理上下文预算。
 
 根目录通过 Cargo workspace 管理三个 crate。core 不依赖适配层或宿主，也不感知鸿蒙、ESP32。各平台宿主可以复用协议转换，并提供自己的网络和工具实现。
@@ -142,3 +165,9 @@ OpenAI 适配器将 `usage.prompt_tokens` 和 `usage.completion_tokens` 转换�
 文本 token 粗估通过 `agent_core::context::estimate_tokens(text)` 使用，实现位于 `crates/core/src/context/token.rs`。参考 OpenCode 的 `Math.round(text.length / 4)`，使用 UTF-16 长度以保持与 JavaScript 一致。这不是实际 tokenizer，短文本可以得到 0，中文可能低估；当前尚未接入预算判断或下一次请求大小预测。
 
 `context::ContextUsage` 保存最近一次实际用量与消息位置。使用 `run_with_context()` 时，runner 在助手回复入历史后、工具执行前更新基准；预测值为上次输入加输出，再加新增消息粗估。首次或用量缺失时估算全部消息及工具名称、描述，尚不包括完整 schema 和协议开销。预测不用于拦截。跨次调用可复用同一个 ContextUsage；修改已有历史、工具或模型时须调用 `reset()`，不能将旧会话的基准用于新会话。桌面程序打印预测与实际输入供比较。
+
+## 模型容量与输入预算
+
+桌面宿主启动时，将 `MODEL_API_URL` 的 `/chat/completions` 后缀替换为 `/models`，查询同一服务、同一凭据下的模型元数据。共享适配器 `parse_model_limits()` 精确匹配模型 ID，读取服务扩展字段 `context_window`、`max_output_tokens`，转换为 core 的 `ModelLimits`。这些字段不属于所有 OpenAI 兼容服务的统一契约；缺失、无效或模型不存在时明确报错，不猜测容量。
+
+宿主选择最多 4096 tokens 的输出预留（不超过模型输出上限），并通过请求的 `max_tokens` 生效；另选窗口的 10% 作为安全余量。`ModelLimits::input_budget()` 计算窗口减去这两项，检查是否仍有输入空间。模型容量来自服务端元数据，输出预留和安全余量是宿主策略。当前只打印输入预算，不据此拦截请求，原有字符预算不变。

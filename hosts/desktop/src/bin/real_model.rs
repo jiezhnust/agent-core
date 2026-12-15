@@ -10,11 +10,15 @@ struct HttpModel {
     url: String,
     api_key: String,
     model: String,
+    output_tokens: u64,
 }
 
 impl Model for HttpModel {
     fn reply(&mut self, messages: &[Message], tools: &[Tool]) -> Result<ModelResponse, String> {
         let body = openai::build_request_with_tools(&self.model, messages, tools)?;
+        let mut body: serde_json::Value = serde_json::from_str(&body).map_err(|_| "Invalid request JSON")?;
+        body["max_tokens"] = self.output_tokens.into();
+        let body = body.to_string();
         let response = self.client.post(&self.url)
             .bearer_auth(&self.api_key)
             .header("Content-Type", "application/json")
@@ -44,7 +48,22 @@ fn main() -> Result<(), String> {
         url: required_env("MODEL_API_URL")?,
         api_key: required_env("MODEL_API_KEY")?,
         model: required_env("MODEL_NAME")?,
+        output_tokens: 4096,
     };
+    let base = model.url.strip_suffix("/chat/completions")
+        .ok_or("MODEL_API_URL must end with /chat/completions for metadata discovery")?;
+    let response = model.client.get(format!("{base}/models"))
+        .bearer_auth(&model.api_key).send().map_err(|_| "Model metadata request failed")?;
+    if !response.status().is_success() {
+        return Err(format!("Model metadata HTTP status: {}", response.status()));
+    }
+    let body = response.text().map_err(|_| "Failed to read model metadata")?;
+    let limits = openai::parse_model_limits(&body, &model.model)?;
+    model.output_tokens = model.output_tokens.min(limits.max_output_tokens);
+    let margin = limits.context_window / 10;
+    let input_budget = limits.input_budget(model.output_tokens, margin)?;
+    println!("Model capacity: window={}, max_output={}", limits.context_window, limits.max_output_tokens);
+    println!("Input budget: {input_budget}, reserved_output={}, margin={margin} (observation only)", model.output_tokens);
     let task = env::args().nth(1).unwrap_or_else(||
         "请调用 read_page 读取当前页面，input 填 current。根据工具结果告诉我页面标题和校验码，不要猜测。".to_owned());
     let tools = [Tool {
