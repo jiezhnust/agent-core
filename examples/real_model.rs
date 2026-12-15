@@ -56,7 +56,11 @@ fn main() -> Result<(), String> {
             Ok("页面标题：首页；校验码：PAGE-7319".to_owned())
         },
     }];
-    let messages = run(&task, &mut model, &tools, 4)?;
+    let mut messages = vec![
+        Message::System("你是设备助手。必须根据工具结果回答，不要猜测页面内容。".into()),
+        Message::User(task),
+    ];
+    run(&mut messages, &mut model, &tools, 4)?;
     for message in &messages {
         if let Message::ToolCall { id, name, .. } = message {
             println!("Tool call: {name}, id={id}");

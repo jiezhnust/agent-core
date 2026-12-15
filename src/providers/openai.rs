@@ -16,6 +16,7 @@ pub fn build_request_with_tools(model: &str, messages: &[Message], tools: &[Tool
 
     for message in messages {
         let value = match message {
+            Message::System(text) if pending.is_none() => json!({"role": "system", "content": text}),
             Message::User(text) if pending.is_none() => json!({"role": "user", "content": text}),
             Message::Assistant(text) if pending.is_none() => json!({"role": "assistant", "content": text}),
             Message::ToolCall { id, name, arguments } if pending.is_none() && !id.is_empty() => {
@@ -134,6 +135,56 @@ mod tests {
     }
 
     #[test]
+    fn second_run_request_preserves_first_run_tool_history() {
+        struct RecordingModel {
+            requests: Vec<Value>,
+        }
+
+        impl crate::Model for RecordingModel {
+            fn reply(&mut self, messages: &[Message], tools: &[Tool]) -> Result<ModelReply, String> {
+                let body = build_request_with_tools("demo", messages, tools)?;
+                self.requests.push(serde_json::from_str(&body).unwrap());
+                if self.requests.len() == 1 {
+                    return parse_response(&tool_response(json!([call()])));
+                }
+                parse_response(r#"{"choices":[{"finish_reason":"stop","message":{
+                    "role":"assistant","content":"The page is Home"
+                }}]}"#)
+            }
+        }
+
+        let mut model = RecordingModel { requests: Vec::new() };
+        let tools = [Tool {
+            name: "read_page", description: "Read page",
+            execute: |input| {
+                assert_eq!(input, "current");
+                Ok("Home".into())
+            },
+        }];
+        let mut messages = vec![
+            Message::System("Answer using tool results.".into()),
+            Message::User("Read page".into()),
+        ];
+        crate::run(&mut messages, &mut model, &tools, 2).unwrap();
+        messages.push(Message::User("What page did you read?".into()));
+        crate::run(&mut messages, &mut model, &tools, 1).unwrap();
+
+        assert_eq!(model.requests.len(), 3);
+        let follow_up = &model.requests[2];
+        assert_eq!(follow_up["messages"], json!([
+            {"role": "system", "content": "Answer using tool results."},
+            {"role": "user", "content": "Read page"},
+            {"role": "assistant", "content": null, "tool_calls": [call()]},
+            {"role": "tool", "tool_call_id": "call_read_1",
+             "content": json!({"ok": true, "output": "Home"}).to_string()},
+            {"role": "assistant", "content": "The page is Home"},
+            {"role": "user", "content": "What page did you read?"}
+        ]));
+        assert_eq!(follow_up["tools"], model.requests[0]["tools"]);
+        assert_eq!(messages.last(), Some(&Message::Assistant("The page is Home".into())));
+    }
+
+    #[test]
     fn tool_protocol_round_trip_preserves_id_arguments_and_result() {
         let reply = parse_response(&tool_response(json!([call()]))).unwrap();
         let ModelReply::CallTool { id, name, arguments } = reply else { panic!("Expected tool call") };
@@ -168,6 +219,7 @@ mod tests {
     #[test]
     fn request_preserves_roles_order_and_special_characters() {
         let messages = [
+            Message::System("根据工具结果回答，不要猜测。".to_owned()),
             Message::User("你好，\"模型\"\n".to_owned()),
             Message::Assistant("你好".to_owned()),
             Message::User("继续".to_owned()),
@@ -177,6 +229,7 @@ mod tests {
         assert_eq!(request, json!({
             "model": "example-model", "stream": false,
             "messages": [
+                {"role": "system", "content": "根据工具结果回答，不要猜测。"},
                 {"role": "user", "content": "你好，\"模型\"\n"},
                 {"role": "assistant", "content": "你好"},
                 {"role": "user", "content": "继续"},

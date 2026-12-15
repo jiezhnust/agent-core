@@ -32,7 +32,8 @@ fn main() -> Result<(), String> {
         execute: |_| Ok("Demo page: Home".to_owned()),
     }];
 
-    let messages = run("What is on the current page?", &mut DemoModel, &tools, 4)?;
+    let mut messages = vec![Message::User("What is on the current page?".into())];
+    run(&mut messages, &mut DemoModel, &tools, 4)?;
     if let Some(Message::Assistant(answer)) = messages.last() {
         println!("Final answer: {answer}");
     }

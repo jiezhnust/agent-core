@@ -7,6 +7,8 @@ pub mod providers;
 /// 提交给模型的完整对话。工具调用与结果也属于对话。
 #[derive(Debug, PartialEq)]
 pub enum Message {
+    /// 由宿主提供的职责与规则，通常放在会话开头。
+    System(String),
     User(String),
     ToolCall { id: String, name: String, arguments: String },
     ToolResult { id: String, name: String, result: Result<String, String> },
@@ -32,21 +34,19 @@ pub trait Model {
     fn reply(&mut self, messages: &[Message], tools: &[Tool]) -> Result<ModelReply, String>;
 }
 
-/// 执行一个任务。max_turns 限制模型调用次数，防止无限循环。
-/// 返回最终对话，宿主可以据此展示回答与工具轨迹。
+/// 继续宿主持有的对话；调用前由宿主追加用户消息。
+/// max_turns 限制本次模型调用次数；成功或失败时，已有消息都留在原列表中。
 pub fn run(
-    task: &str,
+    messages: &mut Vec<Message>,
     model: &mut impl Model,
     tools: &[Tool],
     max_turns: usize,
-) -> Result<Vec<Message>, String> {
-    let mut messages = vec![Message::User(task.to_owned())];
-
+) -> Result<(), String> {
     for _ in 0..max_turns {
-        match model.reply(&messages, tools)? {
+        match model.reply(messages, tools)? {
             ModelReply::FinalAnswer(answer) => {
                 messages.push(Message::Assistant(answer));
-                return Ok(messages);
+                return Ok(());
             }
             ModelReply::CallTool { id, name, arguments } => {
                 messages.push(Message::ToolCall {
@@ -114,7 +114,8 @@ mod tests {
     #[test]
     fn tool_result_returns_to_model_before_final_answer() {
         let mut model = TestModel { tool_name: "read_page", expected_result: Ok("Home".to_owned()) };
-        let messages = run("Inspect current page", &mut model, &[tool()], 2).unwrap();
+        let mut messages = vec![Message::User("Inspect current page".into())];
+        run(&mut messages, &mut model, &[tool()], 2).unwrap();
         assert_eq!(messages.last(), Some(&Message::Assistant("Done".to_owned())));
     }
 
@@ -123,19 +124,50 @@ mod tests {
         let mut model = TestModel {
             tool_name: "missing", expected_result: Err("Unknown tool: missing".to_owned()),
         };
-        assert!(run("Inspect current page", &mut model, &[tool()], 2).is_ok());
+        let mut messages = vec![Message::User("Inspect current page".into())];
+        assert!(run(&mut messages, &mut model, &[tool()], 2).is_ok());
     }
 
     #[test]
     fn failed_tool_is_reported_to_model() {
         let mut model = TestModel { tool_name: "read_page", expected_result: Err("Disconnected".to_owned()) };
         let failed_tool = Tool { execute: |_| Err("Disconnected".to_owned()), ..tool() };
-        assert!(run("Inspect current page", &mut model, &[failed_tool], 2).is_ok());
+        let mut messages = vec![Message::User("Inspect current page".into())];
+        assert!(run(&mut messages, &mut model, &[failed_tool], 2).is_ok());
     }
 
     #[test]
     fn turn_limit_stops_the_loop() {
         let mut model = TestModel { tool_name: "read_page", expected_result: Ok("Home".to_owned()) };
-        assert_eq!(run("Inspect current page", &mut model, &[tool()], 1).unwrap_err(), "Model turn limit reached");
+        let mut messages = vec![Message::User("Inspect current page".into())];
+        assert_eq!(run(&mut messages, &mut model, &[tool()], 1).unwrap_err(), "Model turn limit reached");
+        assert_eq!(messages.len(), 3); // 已执行的工具记录不因达到上限丢失。
+    }
+
+    #[test]
+    fn next_run_receives_previous_user_tool_and_assistant_history() {
+        struct FollowUpModel;
+        impl Model for FollowUpModel {
+            fn reply(&mut self, messages: &[Message], _: &[Tool]) -> Result<ModelReply, String> {
+                assert_eq!(messages.len(), 5);
+                assert_eq!(messages[0], Message::User("Inspect current page".into()));
+                assert_eq!(messages[1], Message::ToolCall {
+                    id: "call_1".into(), name: "read_page".into(), arguments: "current".into(),
+                });
+                assert_eq!(messages[2], Message::ToolResult {
+                    id: "call_1".into(), name: "read_page".into(), result: Ok("Home".into()),
+                });
+                assert_eq!(messages[3], Message::Assistant("Done".into()));
+                assert_eq!(messages[4], Message::User("What page did you read?".into()));
+                Ok(ModelReply::FinalAnswer("Home".into()))
+            }
+        }
+        let mut messages = vec![Message::User("Inspect current page".into())];
+        let mut model = TestModel { tool_name: "read_page", expected_result: Ok("Home".into()) };
+        run(&mut messages, &mut model, &[tool()], 2).unwrap();
+        messages.push(Message::User("What page did you read?".into()));
+        run(&mut messages, &mut FollowUpModel, &[], 1).unwrap();
+        assert_eq!(messages.len(), 6);
+        assert_eq!(messages.last(), Some(&Message::Assistant("Home".into())));
     }
 }
