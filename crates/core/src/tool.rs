@@ -5,4 +5,3 @@ pub struct Tool {
     pub description: &'static str,
     pub execute: fn(&str) -> Result<String, String>,
 }
-

@@ -1,6 +1,6 @@
 //! 桌面宿主：负责配置与 HTTP，复用核心循环和共享协议转换。
 use agent_core::context::ContextBudget;
-use agent_core::{run, Message, Model, ModelReply, Tool};
+use agent_core::{run_with_context, Message, Model, ModelResponse, Tool};
 use agent_openai_adapter as openai;
 use reqwest::blocking::Client;
 use std::{env, time::Duration};
@@ -13,7 +13,7 @@ struct HttpModel {
 }
 
 impl Model for HttpModel {
-    fn reply(&mut self, messages: &[Message], tools: &[Tool]) -> Result<ModelReply, String> {
+    fn reply(&mut self, messages: &[Message], tools: &[Tool]) -> Result<ModelResponse, String> {
         let body = openai::build_request_with_tools(&self.model, messages, tools)?;
         let response = self.client.post(&self.url)
             .bearer_auth(&self.api_key)
@@ -63,7 +63,14 @@ fn main() -> Result<(), String> {
         Message::User(task),
     ];
     let budget = ContextBudget { max_chars: 10000 };
-    run(&mut messages, &mut model, &tools, 4, &budget)?;
+    let mut context = agent_core::context::ContextUsage::default();
+    run_with_context(&mut messages, &mut model, &tools, 4, &budget, &mut context, |predicted, usage| {
+        println!("Predicted input (rough): {predicted}");
+        match usage {
+            Some(usage) => println!("Tokens: input={}, output={}", usage.input_tokens, usage.output_tokens),
+            None => println!("Tokens: unavailable"),
+        }
+    })?;
     for message in &messages {
         if let Message::ToolCall { id, name, .. } = message {
             println!("Tool call: {name}, id={id}");

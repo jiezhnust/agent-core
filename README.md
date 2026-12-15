@@ -130,3 +130,15 @@ cargo run -p agent-desktop --bin real_model
 电脑应用、鸿蒙应用和 ESP32 固件均可作为宿主，分别提供网络、工具、存储与调度适配。平台差异仅出现在适配实现中，核心不判断当前平台。手机理财助手是首个学习场景，其业务技能、设备连接、授权和报告展示由手机助手工程负责。
 
 依赖方向：`宿主 / 平台适配 → core 公共接口`。核心通过宿主注入的抽象接口请求能力，不反向引用宿主工程。
+
+## 单次请求的 token 用量
+
+`Model::reply()` 返回 `ModelResponse { reply, usage }`。`usage` 是可选的 `TokenUsage`，记录服务端报告的本次输入与输出 token 数；缺失时为 `None`，不冒充零。
+
+`run()` 保留原有入口；需要观察用量时使用 `run_with_usage(..., |usage| { ... })`。每次成功解析模型回复后、执行工具前通知宿主，因此后续失败不会丢失已通知的用量。当前不累计会话费用、不持久化，也不据此改变字符预算。
+
+OpenAI 适配器将 `usage.prompt_tokens` 和 `usage.completion_tokens` 转换为核心字段；存在但格式不正确的用量会报错。缓存或推理明细暂不单独拆分。桌面 `real_model` 程序打印每次调用的用量。
+
+文本 token 粗估通过 `agent_core::context::estimate_tokens(text)` 使用，实现位于 `crates/core/src/context/token.rs`。参考 OpenCode 的 `Math.round(text.length / 4)`，使用 UTF-16 长度以保持与 JavaScript 一致。这不是实际 tokenizer，短文本可以得到 0，中文可能低估；当前尚未接入预算判断或下一次请求大小预测。
+
+`context::ContextUsage` 保存最近一次实际用量与消息位置。使用 `run_with_context()` 时，runner 在助手回复入历史后、工具执行前更新基准；预测值为上次输入加输出，再加新增消息粗估。首次或用量缺失时估算全部消息及工具名称、描述，尚不包括完整 schema 和协议开销。预测不用于拦截。跨次调用可复用同一个 ContextUsage；修改已有历史、工具或模型时须调用 `reset()`，不能将旧会话的基准用于新会话。桌面程序打印预测与实际输入供比较。

@@ -8,4 +8,3 @@ pub enum Message {
     ToolResult { id: String, name: String, result: Result<String, String> },
     Assistant(String),
 }
-

@@ -9,6 +9,6 @@ pub mod runner;
 pub mod tool;
 
 pub use message::Message;
-pub use model::{Model, ModelReply};
-pub use runner::run;
+pub use model::{Model, ModelReply, ModelResponse, TokenUsage};
+pub use runner::{run, run_with_usage, run_with_context};
 pub use tool::Tool;

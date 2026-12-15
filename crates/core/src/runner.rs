@@ -10,11 +10,43 @@ pub fn run(
     max_turns: usize,
     budget: &context::ContextBudget,
 ) -> Result<(), String> {
+    run_with_usage(messages, model, tools, max_turns, budget, |_| {})
+}
+
+/// 每次成功收到模型回复时通知宿主；后续工具或请求失败不会撤回通知。
+pub fn run_with_usage(
+    messages: &mut Vec<Message>,
+    model: &mut impl Model,
+    tools: &[Tool],
+    max_turns: usize,
+    budget: &context::ContextBudget,
+    mut on_usage: impl FnMut(Option<crate::TokenUsage>),
+) -> Result<(), String> {
+    run_with_context(messages, model, tools, max_turns, budget,
+        &mut context::ContextUsage::default(), |_, usage| on_usage(usage))
+}
+
+/// 宿主跨轮复用 context；修改已有历史、模型或工具时先 reset。
+/// 预测只用于观察，字符预算仍负责拦截。
+pub fn run_with_context(
+    messages: &mut Vec<Message>,
+    model: &mut impl Model,
+    tools: &[Tool],
+    max_turns: usize,
+    budget: &context::ContextBudget,
+    context: &mut context::ContextUsage,
+    mut on_usage: impl FnMut(u64, Option<crate::TokenUsage>),
+) -> Result<(), String> {
     for _ in 0..max_turns {
         budget.check(messages)?;
-        match model.reply(messages, tools)? {
+        let predicted = context.estimate(messages, tools);
+        let response = model.reply(messages, tools)?;
+        let usage = response.usage;
+        match response.reply {
             ModelReply::FinalAnswer(answer) => {
                 messages.push(Message::Assistant(answer));
+                context.record(usage, messages.len());
+                on_usage(predicted, usage);
                 return Ok(());
             }
             ModelReply::CallTool { id, name, arguments } => {
@@ -23,6 +55,9 @@ pub fn run(
                     name: name.clone(),
                     arguments: arguments.clone(),
                 });
+
+                context.record(usage, messages.len());
+                on_usage(predicted, usage);
 
                 let result = match tools.iter().find(|tool| tool.name == name) {
                     Some(tool) => (tool.execute)(&arguments),
@@ -41,6 +76,47 @@ pub fn run(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::{ModelResponse, TokenUsage};
+
+    #[test]
+    fn host_receives_usage_even_when_turn_limit_is_reached() {
+        struct UsageModel;
+        impl Model for UsageModel {
+            fn reply(&mut self, _: &[Message], _: &[Tool]) -> Result<ModelResponse, String> {
+                Ok(ModelResponse {
+                    reply: ModelReply::CallTool { id: "1".into(), name: "missing".into(), arguments: "".into() },
+                    usage: Some(TokenUsage { input_tokens: 20, output_tokens: 5 }),
+                })
+            }
+        }
+        let mut messages = vec![Message::User("test".into())];
+        let mut usages = Vec::new();
+        assert!(run_with_usage(&mut messages, &mut UsageModel, &[], 1, &context::ContextBudget { max_chars: 1000 }, |u| usages.push(u)).is_err());
+        assert_eq!(usages, vec![Some(TokenUsage { input_tokens: 20, output_tokens: 5 })]);
+    }
+
+    #[test]
+    fn records_after_assistant_before_tool_and_reuses_context_on_followup() {
+        struct UsageModel;
+        impl Model for UsageModel {
+            fn reply(&mut self, messages: &[Message], _: &[Tool]) -> Result<ModelResponse, String> {
+                let reply = if messages.len() == 1 {
+                    ModelReply::CallTool { id: "idid".into(), name: "read".into(), arguments: "".into() }
+                } else { ModelReply::FinalAnswer("done".into()) };
+                Ok(ModelResponse { reply, usage: Some(TokenUsage { input_tokens: 100, output_tokens: 10 }) })
+            }
+        }
+        let mut messages = vec![Message::User("test".into())];
+        let tools = [Tool { name: "read", description: "read", execute: |_| Ok("abcdefgh".into()) }];
+        let budget = context::ContextBudget { max_chars: 1000 };
+        let mut context = context::ContextUsage::default();
+        let mut predictions = Vec::new();
+        run_with_context(&mut messages, &mut UsageModel, &tools, 2, &budget, &mut context, |p, _| predictions.push(p)).unwrap();
+        assert_eq!(predictions, vec![3, 114]);
+        messages.push(Message::User("next".into()));
+        run_with_context(&mut messages, &mut UsageModel, &tools, 1, &budget, &mut context, |p, _| predictions.push(p)).unwrap();
+        assert_eq!(predictions.last(), Some(&111));
+    }
 
     struct TestModel {
         tool_name: &'static str,
@@ -48,7 +124,7 @@ mod tests {
     }
 
     impl Model for TestModel {
-        fn reply(&mut self, messages: &[Message], tools: &[Tool]) -> Result<ModelReply, String> {
+        fn reply(&mut self, messages: &[Message], tools: &[Tool]) -> Result<ModelResponse, String> {
             assert_eq!(tools.len(), 1);
             if messages.len() == 1 {
                 assert_eq!(messages[0], Message::User("Inspect current page".to_owned()));
@@ -56,7 +132,7 @@ mod tests {
                     id: "call_1".to_owned(),
                     name: self.tool_name.to_owned(),
                     arguments: "current".to_owned(),
-                });
+                }.into());
             }
             assert_eq!(messages.len(), 3);
             assert_eq!(messages[1], Message::ToolCall {
@@ -67,7 +143,7 @@ mod tests {
                 id: "call_1".to_owned(),
                 name: self.tool_name.to_owned(), result: self.expected_result.clone(),
             });
-            Ok(ModelReply::FinalAnswer("Done".to_owned()))
+            Ok(ModelReply::FinalAnswer("Done".to_owned()).into())
         }
     }
 
@@ -117,7 +193,7 @@ mod tests {
     fn oversized_context_stops_before_model_call_without_deleting_history() {
         struct MustNotRun;
         impl Model for MustNotRun {
-            fn reply(&mut self, _: &[Message], _: &[Tool]) -> Result<ModelReply, String> {
+            fn reply(&mut self, _: &[Message], _: &[Tool]) -> Result<ModelResponse, String> {
                 panic!("Over-budget context must not reach the model");
             }
         }
@@ -143,7 +219,7 @@ mod tests {
     fn next_run_receives_previous_user_tool_and_assistant_history() {
         struct FollowUpModel;
         impl Model for FollowUpModel {
-            fn reply(&mut self, messages: &[Message], _: &[Tool]) -> Result<ModelReply, String> {
+            fn reply(&mut self, messages: &[Message], _: &[Tool]) -> Result<ModelResponse, String> {
                 assert_eq!(messages.len(), 5);
                 assert_eq!(messages[0], Message::User("Inspect current page".into()));
                 assert_eq!(messages[1], Message::ToolCall {
@@ -154,7 +230,7 @@ mod tests {
                 });
                 assert_eq!(messages[3], Message::Assistant("Done".into()));
                 assert_eq!(messages[4], Message::User("What page did you read?".into()));
-                Ok(ModelReply::FinalAnswer("Home".into()))
+                Ok(ModelReply::FinalAnswer("Home".into()).into())
             }
         }
         let mut messages = vec![Message::User("Inspect current page".into())];

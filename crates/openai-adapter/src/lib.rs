@@ -1,7 +1,7 @@
 //! OpenAI 兼容 Chat Completions 的最小文本子集。
 //! 只转换 JSON，不发送请求。每轮支持一个文本工具调用，不支持流式响应或图片。
 
-use agent_core::{Message, ModelReply, Tool};
+use agent_core::{Message, ModelReply, ModelResponse, Tool};
 use serde_json::{json, Value};
 
 /// 将内部消息转换为非流式请求体。
@@ -62,7 +62,20 @@ pub fn build_request_with_tools(model: &str, messages: &[Message], tools: &[Tool
 }
 
 /// 只接受正常结束的完整文本回答，其他结果明确报错。
-pub fn parse_response(body: &str) -> Result<ModelReply, String> {
+pub fn parse_response(body: &str) -> Result<ModelResponse, String> {
+    let mut response = parse_reply(body)?;
+    let value: Value = serde_json::from_str(body).map_err(|_| "Invalid response JSON")?;
+    response.usage = match value.get("usage").filter(|v| !v.is_null()) {
+        None => None,
+        Some(usage) => Some(agent_core::TokenUsage {
+            input_tokens: usage["prompt_tokens"].as_u64().ok_or("Invalid prompt_tokens")?,
+            output_tokens: usage["completion_tokens"].as_u64().ok_or("Invalid completion_tokens")?,
+        }),
+    };
+    Ok(response)
+}
+
+fn parse_reply(body: &str) -> Result<ModelResponse, String> {
     let response: Value = serde_json::from_str(body).map_err(|error| error.to_string())?;
 
     if response.get("error").is_some() {
@@ -106,7 +119,7 @@ pub fn parse_response(body: &str) -> Result<ModelReply, String> {
             return Err("Expected only the input argument".to_owned());
         }
         let input = arguments["input"].as_str().ok_or("Expected string input")?;
-        return Ok(ModelReply::CallTool { id: id.to_owned(), name: name.to_owned(), arguments: input.to_owned() });
+        return Ok(ModelReply::CallTool { id: id.to_owned(), name: name.to_owned(), arguments: input.to_owned() }.into());
     }
     if choice["finish_reason"] != "stop" || !message["tool_calls"].is_null() {
         return Err("Response did not finish with a final answer".to_owned());
@@ -115,12 +128,22 @@ pub fn parse_response(body: &str) -> Result<ModelReply, String> {
     let text = message["content"]
         .as_str()
         .ok_or("Missing text content")?;
-    Ok(ModelReply::FinalAnswer(text.to_owned()))
+    Ok(ModelReply::FinalAnswer(text.to_owned()).into())
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn usage_is_optional_and_validated() {
+        let mut body = json!({"choices": [{"finish_reason": "stop", "message": {"role": "assistant", "content": "ok"}}]});
+        assert_eq!(parse_response(&body.to_string()).unwrap().usage, None);
+        body["usage"] = json!({"prompt_tokens": 750, "completion_tokens": 120});
+        assert_eq!(parse_response(&body.to_string()).unwrap().usage, Some(agent_core::TokenUsage { input_tokens: 750, output_tokens: 120 }));
+        body["usage"]["prompt_tokens"] = json!(-1);
+        assert!(parse_response(&body.to_string()).is_err());
+    }
 
     fn tool_response(calls: Value) -> String {
         json!({"choices": [{"finish_reason": "tool_calls", "message": {
@@ -141,7 +164,7 @@ mod tests {
         }
 
         impl agent_core::Model for RecordingModel {
-            fn reply(&mut self, messages: &[Message], tools: &[Tool]) -> Result<ModelReply, String> {
+            fn reply(&mut self, messages: &[Message], tools: &[Tool]) -> Result<ModelResponse, String> {
                 let body = build_request_with_tools("demo", messages, tools)?;
                 self.requests.push(serde_json::from_str(&body).unwrap());
                 if self.requests.len() == 1 {
@@ -187,7 +210,7 @@ mod tests {
     #[test]
     fn tool_protocol_round_trip_preserves_id_arguments_and_result() {
         let reply = parse_response(&tool_response(json!([call()]))).unwrap();
-        let ModelReply::CallTool { id, name, arguments } = reply else { panic!("Expected tool call") };
+        let ModelReply::CallTool { id, name, arguments } = reply.reply else { panic!("Expected tool call") };
         assert_eq!(arguments, "current");
         let tools = [Tool { name: "read_page", description: "Read page", execute: |_| Ok("Home".into()) }];
         for result in [Ok("Home".to_owned()), Err("Disconnected".to_owned())] {
@@ -240,7 +263,7 @@ mod tests {
     #[test]
     fn complete_text_becomes_final_answer() {
         let body = r#"{"choices":[{"finish_reason":"stop","message":{"role":"assistant","content":"你好"}}]}"#;
-        match parse_response(body).unwrap() {
+        match parse_response(body).unwrap().reply {
             ModelReply::FinalAnswer(text) => assert_eq!(text, "你好"),
             _ => panic!("Expected a final answer"),
         }

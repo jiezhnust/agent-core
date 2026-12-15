@@ -1,12 +1,12 @@
 //! 无设备、无 API Key 的演示：用预设响应展示真实 Agent 消息流。
 //! 这里没有调用 LLM，也没有控制真实手机。
 use agent_core::context::ContextBudget;
-use agent_core::{run, Message, Model, ModelReply, Tool};
+use agent_core::{run, Message, Model, ModelReply, ModelResponse, Tool};
 
 struct DemoModel;
 
 impl Model for DemoModel {
-    fn reply(&mut self, messages: &[Message], _tools: &[Tool]) -> Result<ModelReply, String> {
+    fn reply(&mut self, messages: &[Message], _tools: &[Tool]) -> Result<ModelResponse, String> {
         match messages.last() {
             Some(Message::User(task)) => {
                 println!("User: {task}");
@@ -15,11 +15,11 @@ impl Model for DemoModel {
                     id: "demo_call_1".to_owned(),
                     name: "read_page".to_owned(),
                     arguments: String::new(),
-                })
+                }.into())
             }
             Some(Message::ToolResult { result, .. }) => {
                 println!("Tool result: {result:?}");
-                Ok(ModelReply::FinalAnswer(format!("Observed page: {result:?}")))
+                Ok(ModelReply::FinalAnswer(format!("Observed page: {result:?}")).into())
             }
             _ => Err("Unexpected conversation".to_owned()),
         }

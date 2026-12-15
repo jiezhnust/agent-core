@@ -1,4 +1,10 @@
-//! 上下文规则：当前只检查消息字符预算，不持有、裁剪或摘要消息。
+//! 上下文规则：字符预算与文本 token 粗略估算，不持有、裁剪或摘要消息。
+
+mod token;
+mod usage;
+pub use usage::ContextUsage;
+
+pub use token::estimate_tokens;
 
 use crate::Message;
 
