@@ -1,0 +1,14 @@
+//! 最小 Agent：模型决定下一步，宿主执行工具，核心记录消息并继续。
+//! 不包含网络、设备或业务实现。
+
+pub mod context;
+
+pub mod message;
+pub mod model;
+pub mod runner;
+pub mod tool;
+
+pub use message::Message;
+pub use model::{Model, ModelReply};
+pub use runner::run;
+pub use tool::Tool;

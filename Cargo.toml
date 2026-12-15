@@ -1,18 +1,3 @@
-[package]
-name = "agent-core"
-version = "0.1.0"
-edition = "2021"
-description = "A small, platform-independent agent loop"
-
-[features]
-openai = ["dep:serde_json"]
-
-[dependencies]
-serde_json = { version = "1", optional = true }
-
-[dev-dependencies]
-reqwest = { version = "0.12", default-features = false, features = ["blocking", "rustls-tls"] }
-
-[[example]]
-name = "real_model"
-required-features = ["openai"]
+[workspace]
+members = ["crates/core", "crates/openai-adapter", "hosts/desktop"]
+resolver = "2"

@@ -1,0 +1,5 @@
+[package]
+name = "agent-core"
+version = "0.1.0"
+edition = "2021"
+description = "A small, platform-independent agent loop"

@@ -1,0 +1,9 @@
+[package]
+name = "agent-openai-adapter"
+version = "0.1.0"
+edition = "2021"
+description = "OpenAI-compatible JSON protocol adapter for agent-core"
+
+[dependencies]
+agent-core = { path = "../core" }
+serde_json = "1"

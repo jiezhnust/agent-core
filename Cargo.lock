@@ -5,8 +5,21 @@ version = 4
 [[package]]
 name = "agent-core"
 version = "0.1.0"
+
+[[package]]
+name = "agent-desktop"
+version = "0.1.0"
 dependencies = [
+ "agent-core",
+ "agent-openai-adapter",
  "reqwest",
+]
+
+[[package]]
+name = "agent-openai-adapter"
+version = "0.1.0"
+dependencies = [
+ "agent-core",
  "serde_json",
 ]
 

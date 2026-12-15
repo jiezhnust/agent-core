@@ -1,0 +1,10 @@
+[package]
+name = "agent-desktop"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[dependencies]
+agent-core = { path = "../../crates/core" }
+agent-openai-adapter = { path = "../../crates/openai-adapter" }
+reqwest = { version = "0.12", default-features = false, features = ["blocking", "rustls-tls"] }

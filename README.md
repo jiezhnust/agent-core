@@ -6,13 +6,25 @@
 
 后续工作见[待实现清单](TODO.md)，包含模型协议、网络接入、流式响应、多工具调用及上下文等能力。
 
+## 代码边界
+
+```text
+crates/core            核心接口、消息、循环、上下文管理
+crates/openai-adapter  共享模型协议转换 → core
+hosts/desktop          桌面配置、HTTP、工具与演示 → core + adapter
+```
+
+core 内部由 `lib.rs` 统一导出，`message.rs` 定义消息，`model.rs` 定义模型接口与回复，`tool.rs` 定义工具，`runner.rs` 实现循环；`context/mod.rs` 管理上下文预算。
+
+根目录通过 Cargo workspace 管理三个 crate。core 不依赖适配层或宿主，也不感知鸿蒙、ESP32。各平台宿主可以复用协议转换，并提供自己的网络和工具实现。
+
 ## 第一课：最小工具循环
 
-阅读顺序：[核心](src/lib.rs) → [电脑演示](examples/basic.rs)。默认核心无第三方依赖；可选 OpenAI 协议模块使用 `serde_json`。
+阅读顺序：[统一入口](crates/core/src/lib.rs) → [执行循环](crates/core/src/runner.rs) → [电脑演示](hosts/desktop/src/bin/basic.rs)。core 无第三方依赖；独立的 OpenAI 适配 crate 使用 `serde_json`。
 
 ```sh
-cargo run --example basic
-cargo test
+cargo run -p agent-desktop --bin basic
+cargo test --workspace
 ```
 
 `run()` 借用宿主持有的 `&mut Vec<Message>`，循环调用 `Model::reply()`。模型返回工具调用时，核心查找并执行工具，把成功或失败结果追加到对话；模型返回最终回答时结束，返回 `Ok(())`。达到轮数上限则报错，已经追加的消息仍保留。上限按每次 `run()` 单独计算。
@@ -20,15 +32,18 @@ cargo test
 连续会话由宿主复用同一个列表，每次调用前追加用户消息：
 
 ```rust
+let budget = agent_core::context::ContextBudget { max_chars: 10000 };
 let mut messages = vec![
     Message::System("根据用户信息和工具结果回答，不要猜测。".into()),
     Message::User("我的预算是100元".into()),
 ];
-run(&mut messages, &mut model, &tools, 4)?;
+run(&mut messages, &mut model, &tools, 4, &budget)?;
 
 messages.push(Message::User("刚才预算是多少？".into()));
-run(&mut messages, &mut model, &tools, 4)?;
+run(&mut messages, &mut model, &tools, 4, &budget)?;
 ```
+
+上下文预算规则独立放在 `crates/core/src/context/mod.rs`。每次请求模型前统计消息正文、工具调用 ID、名称、参数及成功/失败结果的 Unicode 字符数，允许等于上限，超限返回错误且不删除消息。不计工具定义、角色标签及 JSON 包装，也不是 token 估算，不能直接对应服务商的上下文窗口。当前不限制结果生成时的内存，也不自动裁剪或摘要；工具返回超长内容后，会在下一次模型调用前停止。
 
 系统指令由宿主提供，协议层转为 `role: "system"`，core 不内置业务提示词，也不保证模型一定遵循指令。
 
@@ -40,27 +55,27 @@ run(&mut messages, &mut model, &tools, 4)?;
 
 ## 第二课：最小模型协议转换
 
-阅读 [providers/openai.rs](src/providers/openai.rs)。文本入口与工具入口：
+阅读 [OpenAI 适配器](crates/openai-adapter/src/lib.rs)。文本入口与工具入口：
 
 - `build_request()`：将用户和助手消息转换为 OpenAI 兼容 Chat Completions 请求 JSON。
 - `parse_response()`：将正常文本或单工具调用转换为 `ModelReply`。
 
 ```sh
-cargo test --features openai
+cargo test -p agent-openai-adapter
 ```
 
-模块通过 `openai` feature 按需开启，不引入 HTTP 客户端。`build_request_with_tools()` 支持每轮一个工具调用：序列化工具定义和历史，模型返回的调用 ID 原样保存，工具结果用同一个 `tool_call_id` 回传。参数暂固定为 `{"input":"文本"}`，协议层与核心文本参数互转。多工具调用、无效参数、缺少 ID、截断响应和不配对的结果明确报错。
+协议转换放在独立的 `agent-openai-adapter` crate，依赖 `agent-core`，不引入 HTTP 客户端。`build_request_with_tools()` 支持每轮一个工具调用：序列化工具定义和历史，模型返回的调用 ID 原样保存，工具结果用同一个 `tool_call_id` 回传。参数暂固定为 `{"input":"文本"}`，协议层与核心文本参数互转。多工具调用、无效参数、缺少 ID、截断响应和不配对的结果明确报错。
 
 协议参考：[Chat Completions API](https://developers.openai.com/api/reference/resources/chat)。这里只实现明确声明的子集，不承诺完整兼容。
 
 ## 第三课：接入真实模型
 
-阅读 [桌面宿主示例](examples/real_model.rs)：实现 `Model::reply()`，调用共享协议转换，再由 `reqwest` 发送 HTTP。核心没有增加网络依赖；HTTP 客户端仅为示例的开发依赖。
+阅读 [桌面宿主示例](hosts/desktop/src/bin/real_model.rs)：实现 `Model::reply()`，调用共享协议转换，再由 `reqwest` 发送 HTTP。核心没有增加网络依赖；HTTP 客户端仅由桌面宿主依赖。
 
 PowerShell 中先设置 `MODEL_API_URL`（完整 Chat Completions 地址）、`MODEL_NAME`、`MODEL_API_KEY` 三个环境变量，再运行：
 
 ```powershell
-cargo run --features openai --example real_model
+cargo run -p agent-desktop --bin real_model
 ```
 
 密钥不要写入源码或提交。默认任务让真实模型调用模拟 `read_page`，工具返回页面标题和校验码，再由模型回答，最多调用模型四轮。请求超时为 120 秒，HTTP 失败返回状态码，不自动重试。协议转换在 `providers/openai.rs`，网络和工具实现在宿主。已通过 `vol / zhipu/glm-5.4` 实测闭环，尚未读取真实手机页面。

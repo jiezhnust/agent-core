@@ -1,5 +1,6 @@
 //! 无设备、无 API Key 的演示：用预设响应展示真实 Agent 消息流。
 //! 这里没有调用 LLM，也没有控制真实手机。
+use agent_core::context::ContextBudget;
 use agent_core::{run, Message, Model, ModelReply, Tool};
 
 struct DemoModel;
@@ -33,7 +34,8 @@ fn main() -> Result<(), String> {
     }];
 
     let mut messages = vec![Message::User("What is on the current page?".into())];
-    run(&mut messages, &mut DemoModel, &tools, 4)?;
+    let budget = ContextBudget { max_chars: 10000 };
+    run(&mut messages, &mut DemoModel, &tools, 4, &budget)?;
     if let Some(Message::Assistant(answer)) = messages.last() {
         println!("Final answer: {answer}");
     }

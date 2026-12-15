@@ -1,5 +1,7 @@
 //! 桌面宿主：负责配置与 HTTP，复用核心循环和共享协议转换。
-use agent_core::{providers::openai, run, Message, Model, ModelReply, Tool};
+use agent_core::context::ContextBudget;
+use agent_core::{run, Message, Model, ModelReply, Tool};
+use agent_openai_adapter as openai;
 use reqwest::blocking::Client;
 use std::{env, time::Duration};
 
@@ -60,7 +62,8 @@ fn main() -> Result<(), String> {
         Message::System("你是设备助手。必须根据工具结果回答，不要猜测页面内容。".into()),
         Message::User(task),
     ];
-    run(&mut messages, &mut model, &tools, 4)?;
+    let budget = ContextBudget { max_chars: 10000 };
+    run(&mut messages, &mut model, &tools, 4, &budget)?;
     for message in &messages {
         if let Message::ToolCall { id, name, .. } = message {
             println!("Tool call: {name}, id={id}");

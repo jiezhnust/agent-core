@@ -1,48 +1,17 @@
-//! 最小 Agent：模型决定下一步，宿主执行工具，核心记录消息并继续。
-//! 不包含网络、设备或业务实现。
-
-#[cfg(feature = "openai")]
-pub mod providers;
-
-/// 提交给模型的完整对话。工具调用与结果也属于对话。
-#[derive(Debug, PartialEq)]
-pub enum Message {
-    /// 由宿主提供的职责与规则，通常放在会话开头。
-    System(String),
-    User(String),
-    ToolCall { id: String, name: String, arguments: String },
-    ToolResult { id: String, name: String, result: Result<String, String> },
-    Assistant(String),
-}
-
-/// 模型每轮只有两种选择。
-pub enum ModelReply {
-    CallTool { id: String, name: String, arguments: String },
-    FinalAnswer(String),
-}
-
-/// 工具说明与实现都由宿主提供。
-/// 当前只支持文本参数；模型适配器负责协议包装，以后再扩展自定义参数 Schema。
-pub struct Tool {
-    pub name: &'static str,
-    pub description: &'static str,
-    pub execute: fn(&str) -> Result<String, String>,
-}
-
-/// 真实模型适配或测试模型都实现这个接口。
-pub trait Model {
-    fn reply(&mut self, messages: &[Message], tools: &[Tool]) -> Result<ModelReply, String>;
-}
+use crate::{context, Message, Model, ModelReply, Tool};
 
 /// 继续宿主持有的对话；调用前由宿主追加用户消息。
 /// max_turns 限制本次模型调用次数；成功或失败时，已有消息都留在原列表中。
+/// budget 在每次模型调用前检查消息；不限制模型输出或工具结果的分配大小。
 pub fn run(
     messages: &mut Vec<Message>,
     model: &mut impl Model,
     tools: &[Tool],
     max_turns: usize,
+    budget: &context::ContextBudget,
 ) -> Result<(), String> {
     for _ in 0..max_turns {
+        budget.check(messages)?;
         match model.reply(messages, tools)? {
             ModelReply::FinalAnswer(answer) => {
                 messages.push(Message::Assistant(answer));
@@ -115,7 +84,7 @@ mod tests {
     fn tool_result_returns_to_model_before_final_answer() {
         let mut model = TestModel { tool_name: "read_page", expected_result: Ok("Home".to_owned()) };
         let mut messages = vec![Message::User("Inspect current page".into())];
-        run(&mut messages, &mut model, &[tool()], 2).unwrap();
+        run(&mut messages, &mut model, &[tool()], 2, &crate::context::ContextBudget { max_chars: 10000 }).unwrap();
         assert_eq!(messages.last(), Some(&Message::Assistant("Done".to_owned())));
     }
 
@@ -125,7 +94,7 @@ mod tests {
             tool_name: "missing", expected_result: Err("Unknown tool: missing".to_owned()),
         };
         let mut messages = vec![Message::User("Inspect current page".into())];
-        assert!(run(&mut messages, &mut model, &[tool()], 2).is_ok());
+        assert!(run(&mut messages, &mut model, &[tool()], 2, &crate::context::ContextBudget { max_chars: 10000 }).is_ok());
     }
 
     #[test]
@@ -133,15 +102,41 @@ mod tests {
         let mut model = TestModel { tool_name: "read_page", expected_result: Err("Disconnected".to_owned()) };
         let failed_tool = Tool { execute: |_| Err("Disconnected".to_owned()), ..tool() };
         let mut messages = vec![Message::User("Inspect current page".into())];
-        assert!(run(&mut messages, &mut model, &[failed_tool], 2).is_ok());
+        assert!(run(&mut messages, &mut model, &[failed_tool], 2, &crate::context::ContextBudget { max_chars: 10000 }).is_ok());
     }
 
     #[test]
     fn turn_limit_stops_the_loop() {
         let mut model = TestModel { tool_name: "read_page", expected_result: Ok("Home".to_owned()) };
         let mut messages = vec![Message::User("Inspect current page".into())];
-        assert_eq!(run(&mut messages, &mut model, &[tool()], 1).unwrap_err(), "Model turn limit reached");
+        assert_eq!(run(&mut messages, &mut model, &[tool()], 1, &crate::context::ContextBudget { max_chars: 10000 }).unwrap_err(), "Model turn limit reached");
         assert_eq!(messages.len(), 3); // 已执行的工具记录不因达到上限丢失。
+    }
+
+    #[test]
+    fn oversized_context_stops_before_model_call_without_deleting_history() {
+        struct MustNotRun;
+        impl Model for MustNotRun {
+            fn reply(&mut self, _: &[Message], _: &[Tool]) -> Result<ModelReply, String> {
+                panic!("Over-budget context must not reach the model");
+            }
+        }
+        let mut messages = vec![Message::User("你好".into())];
+        let budget = context::ContextBudget { max_chars: 1 };
+        let error = run(&mut messages, &mut MustNotRun, &[], 1, &budget).unwrap_err();
+        assert_eq!(error, "Context character budget exceeded: 2 > 1");
+        assert_eq!(messages, vec![Message::User("你好".into())]);
+    }
+
+    #[test]
+    fn tool_results_are_checked_before_next_model_call_and_remain_in_history() {
+        let mut messages = vec![Message::User("Inspect current page".into())];
+        let budget = context::ContextBudget { max_chars: "Inspect current page".chars().count() };
+        let mut model = TestModel { tool_name: "read_page", expected_result: Ok("Home".into()) };
+        let error = run(&mut messages, &mut model, &[tool()], 2, &budget).unwrap_err();
+        assert!(error.starts_with("Context character budget exceeded:"));
+        assert_eq!(messages.len(), 3);
+        assert!(matches!(&messages[2], Message::ToolResult { result: Ok(text), .. } if text == "Home"));
     }
 
     #[test]
@@ -164,9 +159,9 @@ mod tests {
         }
         let mut messages = vec![Message::User("Inspect current page".into())];
         let mut model = TestModel { tool_name: "read_page", expected_result: Ok("Home".into()) };
-        run(&mut messages, &mut model, &[tool()], 2).unwrap();
+        run(&mut messages, &mut model, &[tool()], 2, &crate::context::ContextBudget { max_chars: 10000 }).unwrap();
         messages.push(Message::User("What page did you read?".into()));
-        run(&mut messages, &mut FollowUpModel, &[], 1).unwrap();
+        run(&mut messages, &mut FollowUpModel, &[], 1, &crate::context::ContextBudget { max_chars: 10000 }).unwrap();
         assert_eq!(messages.len(), 6);
         assert_eq!(messages.last(), Some(&Message::Assistant("Home".into())));
     }

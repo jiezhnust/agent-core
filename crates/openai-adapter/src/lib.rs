@@ -1,7 +1,7 @@
 //! OpenAI 兼容 Chat Completions 的最小文本子集。
 //! 只转换 JSON，不发送请求。每轮支持一个文本工具调用，不支持流式响应或图片。
 
-use crate::{Message, ModelReply, Tool};
+use agent_core::{Message, ModelReply, Tool};
 use serde_json::{json, Value};
 
 /// 将内部消息转换为非流式请求体。
@@ -140,7 +140,7 @@ mod tests {
             requests: Vec<Value>,
         }
 
-        impl crate::Model for RecordingModel {
+        impl agent_core::Model for RecordingModel {
             fn reply(&mut self, messages: &[Message], tools: &[Tool]) -> Result<ModelReply, String> {
                 let body = build_request_with_tools("demo", messages, tools)?;
                 self.requests.push(serde_json::from_str(&body).unwrap());
@@ -165,9 +165,9 @@ mod tests {
             Message::System("Answer using tool results.".into()),
             Message::User("Read page".into()),
         ];
-        crate::run(&mut messages, &mut model, &tools, 2).unwrap();
+        agent_core::run(&mut messages, &mut model, &tools, 2, &agent_core::context::ContextBudget { max_chars: 10000 }).unwrap();
         messages.push(Message::User("What page did you read?".into()));
-        crate::run(&mut messages, &mut model, &tools, 1).unwrap();
+        agent_core::run(&mut messages, &mut model, &tools, 1, &agent_core::context::ContextBudget { max_chars: 10000 }).unwrap();
 
         assert_eq!(model.requests.len(), 3);
         let follow_up = &model.requests[2];
