@@ -8,19 +8,19 @@ pub mod providers;
 #[derive(Debug, PartialEq)]
 pub enum Message {
     User(String),
-    ToolCall { name: String, arguments: String },
-    ToolResult { name: String, result: Result<String, String> },
+    ToolCall { id: String, name: String, arguments: String },
+    ToolResult { id: String, name: String, result: Result<String, String> },
     Assistant(String),
 }
 
 /// 模型每轮只有两种选择。
 pub enum ModelReply {
-    CallTool { name: String, arguments: String },
+    CallTool { id: String, name: String, arguments: String },
     FinalAnswer(String),
 }
 
 /// 工具说明与实现都由宿主提供。
-/// 第一版只支持文本参数；以后接入模型 API 时再增加参数 Schema。
+/// 当前只支持文本参数；模型适配器负责协议包装，以后再扩展自定义参数 Schema。
 pub struct Tool {
     pub name: &'static str,
     pub description: &'static str,
@@ -48,8 +48,9 @@ pub fn run(
                 messages.push(Message::Assistant(answer));
                 return Ok(messages);
             }
-            ModelReply::CallTool { name, arguments } => {
+            ModelReply::CallTool { id, name, arguments } => {
                 messages.push(Message::ToolCall {
+                    id: id.clone(),
                     name: name.clone(),
                     arguments: arguments.clone(),
                 });
@@ -60,7 +61,7 @@ pub fn run(
                 };
 
                 // 工具失败也交回模型；核心不擅自重复执行动作。
-                messages.push(Message::ToolResult { name, result });
+                messages.push(Message::ToolResult { id, name, result });
             }
         }
     }
@@ -83,15 +84,18 @@ mod tests {
             if messages.len() == 1 {
                 assert_eq!(messages[0], Message::User("Inspect current page".to_owned()));
                 return Ok(ModelReply::CallTool {
+                    id: "call_1".to_owned(),
                     name: self.tool_name.to_owned(),
                     arguments: "current".to_owned(),
                 });
             }
             assert_eq!(messages.len(), 3);
             assert_eq!(messages[1], Message::ToolCall {
+                id: "call_1".to_owned(),
                 name: self.tool_name.to_owned(), arguments: "current".to_owned(),
             });
             assert_eq!(messages[2], Message::ToolResult {
+                id: "call_1".to_owned(),
                 name: self.tool_name.to_owned(), result: self.expected_result.clone(),
             });
             Ok(ModelReply::FinalAnswer("Done".to_owned()))

@@ -12,10 +12,7 @@ struct HttpModel {
 
 impl Model for HttpModel {
     fn reply(&mut self, messages: &[Message], tools: &[Tool]) -> Result<ModelReply, String> {
-        if !tools.is_empty() {
-            return Err("This example supports text only".to_owned());
-        }
-        let body = openai::build_request(&self.model, messages)?;
+        let body = openai::build_request_with_tools(&self.model, messages, tools)?;
         let response = self.client.post(&self.url)
             .bearer_auth(&self.api_key)
             .header("Content-Type", "application/json")
@@ -46,8 +43,25 @@ fn main() -> Result<(), String> {
         api_key: required_env("MODEL_API_KEY")?,
         model: required_env("MODEL_NAME")?,
     };
-    let task = env::args().nth(1).unwrap_or_else(|| "请用一句话解释什么是 Agent。".to_owned());
-    let messages = run(&task, &mut model, &[], 1)?;
+    let task = env::args().nth(1).unwrap_or_else(||
+        "请调用 read_page 读取当前页面，input 填 current。根据工具结果告诉我页面标题和校验码，不要猜测。".to_owned());
+    let tools = [Tool {
+        name: "read_page",
+        description: "读取当前模拟页面，input 必须为 current，返回标题和校验码。",
+        execute: |input| {
+            println!("Executing read_page({input:?})");
+            if input != "current" {
+                return Err("Expected input: current".to_owned());
+            }
+            Ok("页面标题：首页；校验码：PAGE-7319".to_owned())
+        },
+    }];
+    let messages = run(&task, &mut model, &tools, 4)?;
+    for message in &messages {
+        if let Message::ToolCall { id, name, .. } = message {
+            println!("Tool call: {name}, id={id}");
+        }
+    }
     if let Some(Message::Assistant(answer)) = messages.last() {
         println!("{answer}");
     }

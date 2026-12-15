@@ -11,6 +11,7 @@ impl Model for DemoModel {
                 println!("User: {task}");
                 println!("Model: call read_page");
                 Ok(ModelReply::CallTool {
+                    id: "demo_call_1".to_owned(),
                     name: "read_page".to_owned(),
                     arguments: String::new(),
                 })

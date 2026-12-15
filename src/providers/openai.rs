@@ -1,28 +1,63 @@
 //! OpenAI 兼容 Chat Completions 的最小文本子集。
-//! 只转换 JSON，不发送请求。尚不支持工具调用、流式响应或图片。
+//! 只转换 JSON，不发送请求。每轮支持一个文本工具调用，不支持流式响应或图片。
 
-use crate::{Message, ModelReply};
+use crate::{Message, ModelReply, Tool};
 use serde_json::{json, Value};
 
 /// 将内部消息转换为非流式请求体。
 pub fn build_request(model: &str, messages: &[Message]) -> Result<String, String> {
+    build_request_with_tools(model, messages, &[])
+}
+
+/// 工具参数固定为 {"input": "文本"}，在协议边界与核心的文本参数互转。
+pub fn build_request_with_tools(model: &str, messages: &[Message], tools: &[Tool]) -> Result<String, String> {
     let mut chat_messages = Vec::new();
+    let mut pending: Option<(&str, &str)> = None;
 
     for message in messages {
-        let (role, content) = match message {
-            Message::User(text) => ("user", text),
-            Message::Assistant(text) => ("assistant", text),
-            _ => return Err("Tool messages are not supported yet".to_owned()),
+        let value = match message {
+            Message::User(text) if pending.is_none() => json!({"role": "user", "content": text}),
+            Message::Assistant(text) if pending.is_none() => json!({"role": "assistant", "content": text}),
+            Message::ToolCall { id, name, arguments } if pending.is_none() && !id.is_empty() => {
+                pending = Some((id, name));
+                json!({"role": "assistant", "content": null, "tool_calls": [{
+                    "id": id, "type": "function", "function": {
+                        "name": name, "arguments": json!({"input": arguments}).to_string()
+                    }
+                }]})
+            }
+            Message::ToolResult { id, name, result } if pending == Some((id.as_str(), name.as_str())) => {
+                pending = None;
+                let content = match result {
+                    Ok(text) => json!({"ok": true, "output": text}),
+                    Err(error) => json!({"ok": false, "error": error}),
+                };
+                json!({"role": "tool", "tool_call_id": id, "content": content.to_string()})
+            }
+            _ => return Err("Invalid tool call/result history".to_owned()),
         };
-        chat_messages.push(json!({ "role": role, "content": content }));
+        chat_messages.push(value);
+    }
+    if pending.is_some() {
+        return Err("Tool call is missing its result".to_owned());
     }
 
-    Ok(json!({
+    let mut request = json!({
         "model": model,
         "messages": chat_messages,
         "stream": false,
-    })
-    .to_string())
+    });
+    if !tools.is_empty() {
+        request["tools"] = tools.iter().map(|tool| json!({
+            "type": "function", "function": {
+                "name": tool.name, "description": tool.description,
+                "parameters": {"type": "object", "properties": {"input": {"type": "string"}},
+                    "required": ["input"], "additionalProperties": false}
+            }
+        })).collect();
+        request["parallel_tool_calls"] = json!(false);
+    }
+    Ok(request.to_string())
 }
 
 /// 只接受正常结束的完整文本回答，其他结果明确报错。
@@ -41,19 +76,39 @@ pub fn parse_response(body: &str) -> Result<ModelReply, String> {
     }
 
     let choice = &choices[0];
-    if choice["finish_reason"] != "stop" {
-        return Err("Response did not finish with stop".to_owned());
-    }
-
     let message = &choice["message"];
     if message["role"] != "assistant" {
         return Err("Expected an assistant message".to_owned());
     }
-    if message.get("tool_calls").is_some() || message.get("function_call").is_some() {
-        return Err("Tool calls are not supported yet".to_owned());
-    }
     if !message["refusal"].is_null() {
         return Err("Model refused the request".to_owned());
+    }
+
+    if !message["function_call"].is_null() {
+        return Err("Legacy function_call is not supported".to_owned());
+    }
+    if choice["finish_reason"] == "tool_calls" {
+        let calls = message["tool_calls"].as_array().ok_or("Missing tool calls")?;
+        if calls.len() != 1 {
+            return Err("Expected exactly one tool call".to_owned());
+        }
+        let call = &calls[0];
+        if call["type"] != "function" {
+            return Err("Expected a function tool call".to_owned());
+        }
+        let id = call["id"].as_str().filter(|v| !v.is_empty()).ok_or("Missing tool call ID")?;
+        let name = call["function"]["name"].as_str().filter(|v| !v.is_empty()).ok_or("Missing tool name")?;
+        let arguments: Value = serde_json::from_str(call["function"]["arguments"].as_str()
+            .ok_or("Missing tool arguments")?).map_err(|_| "Invalid tool arguments JSON")?;
+        let object = arguments.as_object().ok_or("Expected tool arguments object")?;
+        if object.len() != 1 {
+            return Err("Expected only the input argument".to_owned());
+        }
+        let input = arguments["input"].as_str().ok_or("Expected string input")?;
+        return Ok(ModelReply::CallTool { id: id.to_owned(), name: name.to_owned(), arguments: input.to_owned() });
+    }
+    if choice["finish_reason"] != "stop" || !message["tool_calls"].is_null() {
+        return Err("Response did not finish with a final answer".to_owned());
     }
 
     let text = message["content"]
@@ -65,6 +120,50 @@ pub fn parse_response(body: &str) -> Result<ModelReply, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn tool_response(calls: Value) -> String {
+        json!({"choices": [{"finish_reason": "tool_calls", "message": {
+            "role": "assistant", "content": null, "tool_calls": calls
+        }}]}).to_string()
+    }
+
+    fn call() -> Value {
+        json!({"id": "call_read_1", "type": "function", "function": {
+            "name": "read_page", "arguments": "{\"input\":\"current\"}"
+        }})
+    }
+
+    #[test]
+    fn tool_protocol_round_trip_preserves_id_arguments_and_result() {
+        let reply = parse_response(&tool_response(json!([call()]))).unwrap();
+        let ModelReply::CallTool { id, name, arguments } = reply else { panic!("Expected tool call") };
+        assert_eq!(arguments, "current");
+        let tools = [Tool { name: "read_page", description: "Read page", execute: |_| Ok("Home".into()) }];
+        for result in [Ok("Home".to_owned()), Err("Disconnected".to_owned())] {
+            let messages = [Message::User("Read page".into()),
+                Message::ToolCall { id: id.clone(), name: name.clone(), arguments: arguments.clone() },
+                Message::ToolResult { id: id.clone(), name: name.clone(), result: result.clone() }];
+            let request: Value = serde_json::from_str(&build_request_with_tools("demo", &messages, &tools).unwrap()).unwrap();
+            assert_eq!(request["tools"][0]["function"]["parameters"]["required"], json!(["input"]));
+            assert_eq!(request["messages"][1]["tool_calls"][0], call());
+            assert_eq!(request["messages"][2]["tool_call_id"], "call_read_1");
+            let content: Value = serde_json::from_str(request["messages"][2]["content"].as_str().unwrap()).unwrap();
+            assert_eq!(content["ok"], result.is_ok());
+        }
+    }
+
+    #[test]
+    fn ambiguous_and_invalid_tool_calls_are_rejected() {
+        let mut missing_id = call(); missing_id.as_object_mut().unwrap().remove("id");
+        let mut bad_json = call(); bad_json["function"]["arguments"] = json!("not json");
+        let mut wrong_type = call(); wrong_type["function"]["arguments"] = json!("{\"input\":42}");
+        for calls in [json!([call(), call()]), json!([missing_id]), json!([bad_json]), json!([wrong_type])] {
+            assert!(parse_response(&tool_response(calls)).is_err());
+        }
+        let messages = [Message::ToolCall { id: "one".into(), name: "read_page".into(), arguments: "current".into() },
+            Message::ToolResult { id: "two".into(), name: "read_page".into(), result: Ok("Home".into()) }];
+        assert!(build_request("demo", &messages).is_err());
+    }
 
     #[test]
     fn request_preserves_roles_order_and_special_characters() {
@@ -112,6 +211,7 @@ mod tests {
     #[test]
     fn tool_history_is_not_silently_dropped() {
         let messages = [Message::ToolCall {
+            id: "call_1".to_owned(),
             name: "read_page".to_owned(), arguments: String::new(),
         }];
         assert!(build_request("example-model", &messages).is_err());

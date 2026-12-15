@@ -23,16 +23,16 @@ cargo test
 
 ## 第二课：最小模型协议转换
 
-阅读 [providers/openai.rs](src/providers/openai.rs)。仅包含两个函数：
+阅读 [providers/openai.rs](src/providers/openai.rs)。文本入口与工具入口：
 
 - `build_request()`：将用户和助手消息转换为 OpenAI 兼容 Chat Completions 请求 JSON。
-- `parse_response()`：将完整、正常结束的文本响应转换为 `ModelReply::FinalAnswer`。
+- `parse_response()`：将正常文本或单工具调用转换为 `ModelReply`。
 
 ```sh
 cargo test --features openai
 ```
 
-模块通过 `openai` feature 按需开启，不引入 HTTP 客户端，也未接入真实模型。当前明确拒绝工具消息、工具调用响应、拒绝回答、截断输出和无效响应；下一步再支持工具协议及调用 ID。它尚不能直接替代第一课的 `Model` 实现。
+模块通过 `openai` feature 按需开启，不引入 HTTP 客户端。`build_request_with_tools()` 支持每轮一个工具调用：序列化工具定义和历史，模型返回的调用 ID 原样保存，工具结果用同一个 `tool_call_id` 回传。参数暂固定为 `{"input":"文本"}`，协议层与核心文本参数互转。多工具调用、无效参数、缺少 ID、截断响应和不配对的结果明确报错。
 
 协议参考：[Chat Completions API](https://developers.openai.com/api/reference/resources/chat)。这里只实现明确声明的子集，不承诺完整兼容。
 
@@ -43,10 +43,10 @@ cargo test --features openai
 PowerShell 中先设置 `MODEL_API_URL`（完整 Chat Completions 地址）、`MODEL_NAME`、`MODEL_API_KEY` 三个环境变量，再运行：
 
 ```powershell
-cargo run --features openai --example real_model -- "请用一句话解释什么是 Agent。"
+cargo run --features openai --example real_model
 ```
 
-密钥不要写入源码或提交。当前示例仅做一次非流式文本问答，不传工具；请求超时为 120 秒，HTTP 失败返回状态码，不自动重试。模型协议仍由 `providers/openai.rs` 处理，具体网络实现留在宿主。
+密钥不要写入源码或提交。默认任务让真实模型调用模拟 `read_page`，工具返回页面标题和校验码，再由模型回答，最多调用模型四轮。请求超时为 120 秒，HTTP 失败返回状态码，不自动重试。协议转换在 `providers/openai.rs`，网络和工具实现在宿主。已通过 `vol / zhipu/glm-5.4` 实测闭环，尚未读取真实手机页面。
 
 ## 架构视图
 
