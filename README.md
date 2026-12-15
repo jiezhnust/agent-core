@@ -36,6 +36,18 @@ cargo test --features openai
 
 协议参考：[Chat Completions API](https://developers.openai.com/api/reference/resources/chat)。这里只实现明确声明的子集，不承诺完整兼容。
 
+## 第三课：接入真实模型
+
+阅读 [桌面宿主示例](examples/real_model.rs)：实现 `Model::reply()`，调用共享协议转换，再由 `reqwest` 发送 HTTP。核心没有增加网络依赖；HTTP 客户端仅为示例的开发依赖。
+
+PowerShell 中先设置 `MODEL_API_URL`（完整 Chat Completions 地址）、`MODEL_NAME`、`MODEL_API_KEY` 三个环境变量，再运行：
+
+```powershell
+cargo run --features openai --example real_model -- "请用一句话解释什么是 Agent。"
+```
+
+密钥不要写入源码或提交。当前示例仅做一次非流式文本问答，不传工具；请求超时为 120 秒，HTTP 失败返回状态码，不自动重试。模型协议仍由 `providers/openai.rs` 处理，具体网络实现留在宿主。
+
 ## 架构视图
 
 ### 用例视图
