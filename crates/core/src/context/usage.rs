@@ -5,13 +5,13 @@ use super::estimate_tokens;
 #[derive(Default)]
 pub struct ContextUsage {
     anchor: Option<(TokenUsage, usize)>,
-    input_budget: Option<u64>,
+    budget: super::TokenBudget,
 }
 
 impl ContextUsage {
     /// None 关闭 token 预算；Some(0) 表示没有输入空间。
     pub fn set_input_budget(&mut self, budget: Option<u64>) {
-        self.input_budget = budget;
+        self.budget.input_limit = budget;
     }
 
     /// 返回允许发送的预测值，超限时不修改历史、基准或预算。
@@ -29,12 +29,7 @@ impl ContextUsage {
     }
 
     fn check_prediction(&self, predicted: u64) -> Result<u64, String> {
-        if let Some(limit) = self.input_budget {
-            if predicted > limit {
-                return Err(format!("Estimated input token budget exceeded: {predicted} > {limit}"));
-            }
-        }
-        Ok(predicted)
+        self.budget.check(predicted)
     }
 
     pub fn reset(&mut self) { self.anchor = None; }

@@ -1,0 +1,37 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1000" height="780" viewBox="0 0 1000 780">
+<defs><marker id="dep" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10Z" fill="#778da8"/></marker><marker id="impl" viewBox="0 0 12 12" refX="11" refY="6" markerWidth="10" markerHeight="10" orient="auto"><path d="M1 1L11 6L1 11Z" fill="white" stroke="#778da8"/></marker>
+<style>text{font-family:'Microsoft YaHei',sans-serif;text-anchor:middle;fill:#243449}.title{font-size:24px;font-weight:700}.label{font-size:19px;font-weight:600}.body{font-size:16px}.note{font-size:14px;fill:#607087}.module{fill:white;stroke:#b4c4d8;stroke-width:1.5}.interface{fill:#fff8e8;stroke:#bc913d;stroke-width:1.8;stroke-dasharray:6 4}.link{fill:none;stroke:#778da8;stroke-width:2}</style>
+</defs>
+<rect width="1000" height="780" rx="16" fill="white"/>
+<text x="500" y="38" class="title">Agent 核心 · 控制循环协调三种能力</text>
+<rect x="220" y="65" width="560" height="80" rx="12" fill="#f2f5f9" stroke="#c8d2df"/>
+<text x="500" y="97" class="label">宿主</text>
+<text x="500" y="124" class="body">real_model.rs · 配置、组装与启动</text>
+<path d="M500 145V195" class="link" marker-end="url(#dep)"/>
+<text x="615" y="174" class="note">提供消息，调用 run</text>
+<rect x="55" y="195" width="890" height="350" rx="16" fill="#f1f6ff" stroke="#3975c6" stroke-width="2"/>
+<text x="130" y="226" class="label">core</text>
+<path d="M500 145V195" class="link" marker-end="url(#dep)"/>
+<rect x="340" y="240" width="320" height="80" rx="12" fill="#3975c6"/>
+<text x="500" y="273" class="label" style="fill:white">控制循环 · runner</text>
+<text x="500" y="300" class="body" style="fill:white">请求模型 → 执行工具 → 继续或结束</text>
+<path d="M500 320V350" class="link"/><path d="M500 350H220V385" class="link" marker-end="url(#dep)"/><path d="M500 350V385" class="link" marker-end="url(#dep)"/><path d="M500 350H780V385" class="link" marker-end="url(#dep)"/>
+<rect x="100" y="385" width="240" height="100" rx="10" class="module"/>
+<text x="220" y="417" class="label">上下文 · context</text>
+<rect x="112" y="429" width="102" height="23" rx="4" class="module"/><text x="163" y="446" class="note">组装</text><rect x="226" y="429" width="102" height="23" rx="4" class="module"/><text x="277" y="446" class="note">计量</text><rect x="112" y="457" width="102" height="23" rx="4" class="module"/><text x="163" y="474" class="note">预算</text><rect x="226" y="457" width="102" height="23" rx="4" class="interface"/><text x="277" y="474" class="note">压缩（预留）</text>
+<rect x="380" y="385" width="240" height="80" rx="10" class="interface"/>
+<text x="500" y="417" class="label">模型接口 · Model</text>
+<text x="500" y="445" class="body">输入消息 → 模型回复</text>
+<rect x="660" y="385" width="240" height="80" rx="10" class="interface"/>
+<text x="780" y="417" class="label">工具入口 · Tool</text>
+<text x="780" y="445" class="body">参数 → 执行函数 → 结果</text>
+<text x="500" y="511" class="body">Message：贯穿循环的消息记录（系统、用户、助手、工具调用与结果）</text>
+<path d="M500 620V465" class="link" stroke-dasharray="6 4" marker-end="url(#impl)"/><text x="533" y="566" class="note">实现</text><path d="M780 580V465" class="link" marker-end="url(#dep)"/>
+<rect x="345" y="580" width="310" height="150" rx="10" class="module"/>
+<text x="500" y="606" class="label">模型接入 · model.rs</text>
+<rect x="365" y="620" width="270" height="36" rx="6" fill="#f2f5f9"/><text x="500" y="643" class="body">HttpModel · HTTP / 认证 / 超时</text><path d="M500 656V675" class="link" marker-end="url(#dep)"/><rect x="365" y="675" width="270" height="36" rx="6" fill="#f2f5f9"/><text x="500" y="698" class="body">协议适配层 · openai-adapter crate</text>
+<rect x="660" y="580" width="240" height="65" rx="10" class="module"/>
+<text x="780" y="606" class="label">工具模块 · tools/</text>
+<text x="780" y="631" class="note">mod.rs · read_page 执行函数</text>
+<path d="M220 105H30V605H345" class="link" marker-end="url(#dep)"/><text x="17" y="370" class="note" transform="rotate(-90 17 370)">宿主组装模型接入</text><text x="500" y="762" class="note">实心箭头：使用方 → 被依赖方。虚线空心三角：实现。黄色虚线框：能力边界（Tool 为 struct）。</text>
+</svg>

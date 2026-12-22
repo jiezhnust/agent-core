@@ -38,9 +38,10 @@ pub fn run_with_context(
     mut on_usage: impl FnMut(u64, Option<crate::TokenUsage>),
 ) -> Result<(), String> {
     for _ in 0..max_turns {
-        budget.check(messages)?;
-        let predicted = context.check_request(model, messages, tools)?;
-        let response = model.reply(messages, tools)?;
+        let input = context::assemble(messages, tools);
+        budget.check(input.messages)?;
+        let predicted = context.check_request(model, input.messages, input.tools)?;
+        let response = model.reply(input.messages, input.tools)?;
         let usage = response.usage;
         match response.reply {
             ModelReply::FinalAnswer(answer) => {

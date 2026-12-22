@@ -16,6 +16,16 @@ hosts/desktop          桌面配置、HTTP、工具与演示 → core + adapter
 
 ### 依赖关系
 
+先看核心职责：控制循环协调上下文、模型与工具，消息记录贯穿整个循环。图中实心箭头表示代码依赖，由使用方指向被依赖方；虚线空心三角表示实现接口。
+
+实线框表示职责模块，黄色虚线框表示能力边界：`Model` 是 trait，由宿主实现；`Tool` 是含执行函数的结构体，由宿主配置。具体模型与工具实现在 core 外。压缩等预留细节不在主图展开。
+
+![Agent 核心职责与协作](docs/architecture/core-layers.svg)
+
+流式能力的目标分工是：协议适配层解析增量，core 向宿主传递增量事件，并记录完整回复；工具调用完整后才执行。当前尚未实现。
+
+下面单独展示代码依赖方向：
+
 ```mermaid
 flowchart BT
     Core["核心 · agent-core<br/>Model 接口、消息类型、执行循环、上下文"]
@@ -27,7 +37,7 @@ flowchart BT
     Host -->|调用协议转换函数| Adapter
 ```
 
-箭头表示代码依赖：使用方指向被依赖方。core 位于上方，不依赖模型协议适配层或宿主。
+箭头表示代码依赖：使用方指向被依赖方。core 不依赖模型协议适配层或宿主。
 
 - **core** 定义 `Model` 接口与通用数据类型，负责 agent 执行流程。
 - **模型协议适配层** 辅助宿主实现 core 接口，只负责协议数据转换，不负责 HTTP，也不直接实现 `Model`。
@@ -93,7 +103,7 @@ cargo test -p agent-openai-adapter
 
 ## 第三课：接入真实模型
 
-阅读 [桌面宿主示例](hosts/desktop/src/bin/real_model.rs)：实现 `Model::reply()`，调用共享协议转换，再由 `reqwest` 发送 HTTP。核心没有增加网络依赖；HTTP 客户端仅由桌面宿主依赖。
+阅读 [桌面入口](hosts/desktop/src/bin/real_model.rs) → [模型接入](hosts/desktop/src/model.rs) → [具体工具](hosts/desktop/src/tools/mod.rs)。入口负责配置、组装与启动；`HttpModel` 实现 `Model::reply()`，调用共享协议转换，再由 `reqwest` 发送 HTTP。核心没有增加网络依赖；HTTP 客户端仅由桌面宿主依赖。
 
 PowerShell 中先设置 `MODEL_API_URL`（完整 Chat Completions 地址）、`MODEL_NAME`、`MODEL_API_KEY` 三个环境变量，再运行：
 
@@ -101,7 +111,7 @@ PowerShell 中先设置 `MODEL_API_URL`（完整 Chat Completions 地址）、`M
 cargo run -p agent-desktop --bin real_model
 ```
 
-密钥不要写入源码或提交。默认任务让真实模型调用模拟 `read_page`，工具返回页面标题和校验码，再由模型回答，最多调用模型四轮。请求超时为 120 秒，HTTP 失败返回状态码，不自动重试。协议转换在 `providers/openai.rs`，网络和工具实现在宿主。已通过 `vol / zhipu/glm-5.4` 实测闭环，尚未读取真实手机页面。
+密钥不要写入源码或提交。默认任务让真实模型调用模拟 `read_page`，工具返回页面标题和校验码，再由模型回答，最多调用模型四轮。请求超时为 120 秒，HTTP 失败返回状态码，不自动重试。协议转换在 `crates/openai-adapter`，网络接入在宿主 `src/model.rs`，工具实现在 `src/tools/mod.rs`，由 `src/lib.rs` 导出。已通过 `vol / zhipu/glm-5.4` 实测闭环，尚未读取真实手机页面。
 
 ## 架构视图
 
@@ -167,6 +177,17 @@ OpenAI 适配器将 `usage.prompt_tokens` 和 `usage.completion_tokens` 转换�
 `context::ContextUsage` 保存最近一次实际用量与消息位置。使用 `run_with_context()` 时，runner 在助手回复入历史后、工具执行前更新基准；预测值为上次输入加输出，再加新增消息粗估。首次或用量缺失时，桌面宿主通过模型协议适配层估算实际发送的消息和工具定义（含参数 schema）。通过 `set_input_budget(Some(limit))` 开启请求前 token 预算检查，默认关闭。跨次调用可复用同一个 ContextUsage；修改已有历史、工具或模型时须调用 `reset()`，不能将旧会话的基准用于新会话。桌面程序打印预测与实际输入供比较。
 
 ## 模型容量与输入预算
+
+上下文按四个职责拆分，由 `context/mod.rs` 统一导出：
+
+| 职责 | 文件 | 当前实现 |
+|---|---|---|
+| 组装 | `assembly.rs` | 借用完整消息和工具，runner 通过统一入口取得本轮输入 |
+| 计量 | `usage.rs`、内部辅助 `token.rs` | 用量基准、增量预测、文本粗估 |
+| 预算 | `budget.rs` | 字符预算与可选 token 上限检查 |
+| 压缩 | `compaction.rs` | 仅保留接口 |
+
+为保持现有调用兼容，`ContextUsage` 暂时持有 `TokenBudget`，原有设置与检查方法委托预算模块执行。模型容量仍由宿主获取并计算预算；容量查询与缓存的接口调整留待后续。
 
 上下文压缩预留 `context::ContextCompressor` 接口，实现位于 `context/compaction.rs`：输入只读历史，返回完整的新上下文或错误，不修改原始消息。当前仅定义扩展点，runner 尚未接入自动触发，也没有摘要或裁剪实现。后续应用压缩结果时需重置用量基准、重新检查预算，并保留必要消息与完整工具配对。
 
