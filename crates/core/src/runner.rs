@@ -27,7 +27,7 @@ pub fn run_with_usage(
 }
 
 /// 宿主跨轮复用 context；修改已有历史、模型或工具时先 reset。
-/// 预测只用于观察，字符预算仍负责拦截。
+/// 配置 token 预算后同时检查预测输入；字符预算仍然生效。
 pub fn run_with_context(
     messages: &mut Vec<Message>,
     model: &mut impl Model,
@@ -39,7 +39,7 @@ pub fn run_with_context(
 ) -> Result<(), String> {
     for _ in 0..max_turns {
         budget.check(messages)?;
-        let predicted = context.estimate(messages, tools);
+        let predicted = context.check_request(model, messages, tools)?;
         let response = model.reply(messages, tools)?;
         let usage = response.usage;
         match response.reply {
@@ -116,6 +116,34 @@ mod tests {
         messages.push(Message::User("next".into()));
         run_with_context(&mut messages, &mut UsageModel, &tools, 1, &budget, &mut context, |p, _| predictions.push(p)).unwrap();
         assert_eq!(predictions.last(), Some(&111));
+    }
+
+    #[test]
+    fn token_overflow_stops_before_model_and_preserves_baseline_and_history() {
+        struct MustNotCall;
+        impl Model for MustNotCall {
+            fn reply(&mut self, _: &[Message], _: &[Tool]) -> Result<ModelResponse, String> {
+                panic!("Over-budget request must not reach model");
+            }
+        }
+        let mut messages = vec![Message::User("test".into())];
+        let mut context = context::ContextUsage::default();
+        context.record(Some(TokenUsage { input_tokens: 100, output_tokens: 10 }), 1);
+        messages.push(Message::User("next".into()));
+        context.set_input_budget(Some(110));
+        let error = run_with_context(&mut messages, &mut MustNotCall, &[], 1,
+            &context::ContextBudget { max_chars: 1000 }, &mut context,
+            |_, _| panic!("No response callback expected")).unwrap_err();
+        assert_eq!(error, "Estimated input token budget exceeded: 111 > 110");
+        assert_eq!(messages, vec![Message::User("test".into()), Message::User("next".into())]);
+        assert_eq!(context.estimate(&messages, &[]), 111);
+        context.set_input_budget(Some(111));
+        assert_eq!(context.check(&messages, &[]).unwrap(), 111);
+        context.reset(); // 清除基准，不清除预算。
+        context.set_input_budget(Some(0));
+        assert!(context.check(&messages, &[]).is_err());
+        context.set_input_budget(None);
+        assert!(context.check(&messages, &[]).is_ok());
     }
 
     struct TestModel {

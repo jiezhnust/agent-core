@@ -11,6 +11,22 @@ pub fn build_request(model: &str, messages: &[Message]) -> Result<String, String
 
 /// 工具参数固定为 {"input": "文本"}，在协议边界与核心的文本参数互转。
 pub fn build_request_with_tools(model: &str, messages: &[Message], tools: &[Tool]) -> Result<String, String> {
+    let mut request = prompt_fields(messages, tools)?;
+    request["model"] = json!(model);
+    request["stream"] = json!(false);
+    if !tools.is_empty() {
+        request["parallel_tool_calls"] = json!(false);
+    }
+    Ok(request.to_string())
+}
+
+/// 用实际消息和工具的序列化长度粗估，服务端聊天模板可能不同。
+pub fn estimate_prompt(messages: &[Message], tools: &[Tool]) -> Result<u64, String> {
+    let fields = prompt_fields(messages, tools)?;
+    Ok(agent_core::context::estimate_tokens(&fields.to_string()) as u64)
+}
+
+fn prompt_fields(messages: &[Message], tools: &[Tool]) -> Result<Value, String> {
     let mut chat_messages = Vec::new();
     let mut pending: Option<(&str, &str)> = None;
 
@@ -44,9 +60,7 @@ pub fn build_request_with_tools(model: &str, messages: &[Message], tools: &[Tool
     }
 
     let mut request = json!({
-        "model": model,
         "messages": chat_messages,
-        "stream": false,
     });
     if !tools.is_empty() {
         request["tools"] = tools.iter().map(|tool| json!({
@@ -56,9 +70,8 @@ pub fn build_request_with_tools(model: &str, messages: &[Message], tools: &[Tool
                     "required": ["input"], "additionalProperties": false}
             }
         })).collect();
-        request["parallel_tool_calls"] = json!(false);
     }
-    Ok(request.to_string())
+    Ok(request)
 }
 
 /// 只接受正常结束的完整文本回答，其他结果明确报错。

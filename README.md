@@ -162,12 +162,14 @@ cargo run -p agent-desktop --bin real_model
 
 OpenAI 适配器将 `usage.prompt_tokens` 和 `usage.completion_tokens` 转换为核心字段；存在但格式不正确的用量会报错。缓存或推理明细暂不单独拆分。桌面 `real_model` 程序打印每次调用的用量。
 
-文本 token 粗估通过 `agent_core::context::estimate_tokens(text)` 使用，实现位于 `crates/core/src/context/token.rs`。参考 OpenCode 的 `Math.round(text.length / 4)`，使用 UTF-16 长度以保持与 JavaScript 一致。这不是实际 tokenizer，短文本可以得到 0，中文可能低估；当前尚未接入预算判断或下一次请求大小预测。
+文本 token 粗估通过 `agent_core::context::estimate_tokens(text)` 使用，实现位于 `crates/core/src/context/token.rs`。参考 OpenCode 的 `Math.round(text.length / 4)`，使用 UTF-16 长度以保持与 JavaScript 一致。这不是实际 tokenizer，短文本可以得到 0，中文可能低估；已用于增量预测与可选 token 预算检查。
 
-`context::ContextUsage` 保存最近一次实际用量与消息位置。使用 `run_with_context()` 时，runner 在助手回复入历史后、工具执行前更新基准；预测值为上次输入加输出，再加新增消息粗估。首次或用量缺失时估算全部消息及工具名称、描述，尚不包括完整 schema 和协议开销。预测不用于拦截。跨次调用可复用同一个 ContextUsage；修改已有历史、工具或模型时须调用 `reset()`，不能将旧会话的基准用于新会话。桌面程序打印预测与实际输入供比较。
+`context::ContextUsage` 保存最近一次实际用量与消息位置。使用 `run_with_context()` 时，runner 在助手回复入历史后、工具执行前更新基准；预测值为上次输入加输出，再加新增消息粗估。首次或用量缺失时，桌面宿主通过模型协议适配层估算实际发送的消息和工具定义（含参数 schema）。通过 `set_input_budget(Some(limit))` 开启请求前 token 预算检查，默认关闭。跨次调用可复用同一个 ContextUsage；修改已有历史、工具或模型时须调用 `reset()`，不能将旧会话的基准用于新会话。桌面程序打印预测与实际输入供比较。
 
 ## 模型容量与输入预算
 
+上下文压缩预留 `context::ContextCompressor` 接口，实现位于 `context/compaction.rs`：输入只读历史，返回完整的新上下文或错误，不修改原始消息。当前仅定义扩展点，runner 尚未接入自动触发，也没有摘要或裁剪实现。后续应用压缩结果时需重置用量基准、重新检查预算，并保留必要消息与完整工具配对。
+
 桌面宿主启动时，将 `MODEL_API_URL` 的 `/chat/completions` 后缀替换为 `/models`，查询同一服务、同一凭据下的模型元数据。共享适配器 `parse_model_limits()` 精确匹配模型 ID，读取服务扩展字段 `context_window`、`max_output_tokens`，转换为 core 的 `ModelLimits`。这些字段不属于所有 OpenAI 兼容服务的统一契约；缺失、无效或模型不存在时明确报错，不猜测容量。
 
-宿主选择最多 4096 tokens 的输出预留（不超过模型输出上限），并通过请求的 `max_tokens` 生效；另选窗口的 10% 作为安全余量。`ModelLimits::input_budget()` 计算窗口减去这两项，检查是否仍有输入空间。模型容量来自服务端元数据，输出预留和安全余量是宿主策略。当前只打印输入预算，不据此拦截请求，原有字符预算不变。
+宿主选择最多 4096 tokens 的输出预留（不超过模型输出上限），并通过请求的 `max_tokens` 生效；另选窗口的 10% 作为安全余量。`ModelLimits::input_budget()` 计算窗口减去这两项，检查是否仍有输入空间。模型容量来自服务端元数据，输出预留和安全余量是宿主策略。桌面宿主通过 `ContextUsage::set_input_budget(Some(input_budget))` 启用检查。runner 在调用模型前检查预测值，超过预算立即报错，保留历史和用量基准；等于预算允许发送。原有字符预算同时生效。预测并不精确，尤其服务端消息模板和分词规则会影响实际用量，不能保证服务端绝不超限。

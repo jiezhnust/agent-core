@@ -9,6 +9,11 @@ pub enum ModelReply {
 
 /// 真实模型适配或测试模型都实现这个接口。
 pub trait Model {
+    /// 可选的协议级全量估算；仅在缺少服务端用量基准时调用。
+    fn estimate_prompt(&self, _messages: &[Message], _tools: &[Tool]) -> Result<Option<u64>, String> {
+        Ok(None)
+    }
+
     fn reply(&mut self, messages: &[Message], tools: &[Tool]) -> Result<ModelResponse, String>;
 }
 

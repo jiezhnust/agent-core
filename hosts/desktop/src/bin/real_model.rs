@@ -14,6 +14,10 @@ struct HttpModel {
 }
 
 impl Model for HttpModel {
+    fn estimate_prompt(&self, messages: &[Message], tools: &[Tool]) -> Result<Option<u64>, String> {
+        openai::estimate_prompt(messages, tools).map(Some)
+    }
+
     fn reply(&mut self, messages: &[Message], tools: &[Tool]) -> Result<ModelResponse, String> {
         let body = openai::build_request_with_tools(&self.model, messages, tools)?;
         let mut body: serde_json::Value = serde_json::from_str(&body).map_err(|_| "Invalid request JSON")?;
@@ -63,7 +67,7 @@ fn main() -> Result<(), String> {
     let margin = limits.context_window / 10;
     let input_budget = limits.input_budget(model.output_tokens, margin)?;
     println!("Model capacity: window={}, max_output={}", limits.context_window, limits.max_output_tokens);
-    println!("Input budget: {input_budget}, reserved_output={}, margin={margin} (observation only)", model.output_tokens);
+    println!("Input budget: {input_budget}, reserved_output={}, margin={margin}", model.output_tokens);
     let task = env::args().nth(1).unwrap_or_else(||
         "请调用 read_page 读取当前页面，input 填 current。根据工具结果告诉我页面标题和校验码，不要猜测。".to_owned());
     let tools = [Tool {
@@ -83,6 +87,7 @@ fn main() -> Result<(), String> {
     ];
     let budget = ContextBudget { max_chars: 10000 };
     let mut context = agent_core::context::ContextUsage::default();
+    context.set_input_budget(Some(input_budget));
     run_with_context(&mut messages, &mut model, &tools, 4, &budget, &mut context, |predicted, usage| {
         println!("Predicted input (rough): {predicted}");
         match usage {

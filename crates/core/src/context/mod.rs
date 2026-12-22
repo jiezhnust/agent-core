@@ -2,6 +2,8 @@
 
 mod token;
 mod usage;
+mod compaction;
+pub use compaction::ContextCompressor;
 pub use usage::ContextUsage;
 
 pub use token::estimate_tokens;

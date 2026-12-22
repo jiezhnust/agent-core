@@ -5,9 +5,38 @@ use super::estimate_tokens;
 #[derive(Default)]
 pub struct ContextUsage {
     anchor: Option<(TokenUsage, usize)>,
+    input_budget: Option<u64>,
 }
 
 impl ContextUsage {
+    /// None 关闭 token 预算；Some(0) 表示没有输入空间。
+    pub fn set_input_budget(&mut self, budget: Option<u64>) {
+        self.input_budget = budget;
+    }
+
+    /// 返回允许发送的预测值，超限时不修改历史、基准或预算。
+    pub fn check(&self, messages: &[Message], tools: &[Tool]) -> Result<u64, String> {
+        self.check_prediction(self.estimate(messages, tools))
+    }
+
+    pub(crate) fn check_request(&self, model: &impl crate::Model, messages: &[Message], tools: &[Tool]) -> Result<u64, String> {
+        if !matches!(self.anchor, Some((_, count)) if count <= messages.len()) {
+            if let Some(predicted) = model.estimate_prompt(messages, tools)? {
+                return self.check_prediction(predicted);
+            }
+        }
+        self.check(messages, tools)
+    }
+
+    fn check_prediction(&self, predicted: u64) -> Result<u64, String> {
+        if let Some(limit) = self.input_budget {
+            if predicted > limit {
+                return Err(format!("Estimated input token budget exceeded: {predicted} > {limit}"));
+            }
+        }
+        Ok(predicted)
+    }
+
     pub fn reset(&mut self) { self.anchor = None; }
 
     /// 在助手回复追加后、工具执行前调用；缺失用量时清除旧基准。
