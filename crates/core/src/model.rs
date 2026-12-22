@@ -9,6 +9,11 @@ pub enum ModelReply {
 
 /// 真实模型适配或测试模型都实现这个接口。
 pub trait Model {
+    /// 模型容量；未提供时明确失败。预算初始化时查询一次。
+    fn limits(&self) -> Result<ModelLimits, String> {
+        Err("Model capacity unavailable".into())
+    }
+
     /// 可选的协议级全量估算；仅在缺少服务端用量基准时调用。
     fn estimate_prompt(&self, _messages: &[Message], _tools: &[Tool]) -> Result<Option<u64>, String> {
         Ok(None)

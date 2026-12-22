@@ -19,14 +19,14 @@
 <rect x="100" y="385" width="240" height="100" rx="10" class="module"/>
 <text x="220" y="417" class="label">上下文 · context</text>
 <rect x="112" y="429" width="102" height="23" rx="4" class="module"/><text x="163" y="446" class="note">组装</text><rect x="226" y="429" width="102" height="23" rx="4" class="module"/><text x="277" y="446" class="note">计量</text><rect x="112" y="457" width="102" height="23" rx="4" class="module"/><text x="163" y="474" class="note">预算</text><rect x="226" y="457" width="102" height="23" rx="4" class="interface"/><text x="277" y="474" class="note">压缩（预留）</text>
-<rect x="380" y="385" width="240" height="80" rx="10" class="interface"/>
+<rect x="380" y="385" width="240" height="110" rx="10" class="interface"/>
 <text x="500" y="417" class="label">模型接口 · Model</text>
-<text x="500" y="445" class="body">输入消息 → 模型回复</text>
+<rect x="392" y="429" width="102" height="23" rx="4" class="module"/><text x="443" y="446" class="note">生成回复</text><rect x="506" y="429" width="102" height="23" rx="4" class="module"/><text x="557" y="446" class="note">获取容量</text><rect x="392" y="457" width="102" height="23" rx="4" class="module"/><text x="443" y="474" class="note">输入估算</text>
 <rect x="660" y="385" width="240" height="80" rx="10" class="interface"/>
 <text x="780" y="417" class="label">工具入口 · Tool</text>
 <text x="780" y="445" class="body">参数 → 执行函数 → 结果</text>
 <text x="500" y="511" class="body">Message：贯穿循环的消息记录（系统、用户、助手、工具调用与结果）</text>
-<path d="M500 620V465" class="link" stroke-dasharray="6 4" marker-end="url(#impl)"/><text x="533" y="566" class="note">实现</text><path d="M780 580V465" class="link" marker-end="url(#dep)"/>
+<path d="M500 620V495" class="link" stroke-dasharray="6 4" marker-end="url(#impl)"/><text x="533" y="566" class="note">实现</text><path d="M780 580V465" class="link" marker-end="url(#dep)"/>
 <rect x="345" y="580" width="310" height="150" rx="10" class="module"/>
 <text x="500" y="606" class="label">模型接入 · model.rs</text>
 <rect x="365" y="620" width="270" height="36" rx="6" fill="#f2f5f9"/><text x="500" y="643" class="body">HttpModel · HTTP / 认证 / 超时</text><path d="M500 656V675" class="link" marker-end="url(#dep)"/><rect x="365" y="675" width="270" height="36" rx="6" fill="#f2f5f9"/><text x="500" y="698" class="body">协议适配层 · openai-adapter crate</text>

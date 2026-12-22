@@ -15,13 +15,10 @@ fn main() -> Result<(), String> {
         required_env("MODEL_API_KEY")?,
         required_env("MODEL_NAME")?,
     )?;
-    let limits = model.limits()?;
-    let output_tokens = 4096.min(limits.max_output_tokens);
-    model.set_output_tokens(output_tokens);
-    let margin = limits.context_window / 10;
-    let input_budget = limits.input_budget(output_tokens, margin)?;
-    println!("Model capacity: window={}, max_output={}", limits.context_window, limits.max_output_tokens);
-    println!("Input budget: {input_budget}, reserved_output={}, margin={margin}", output_tokens);
+    let model_budget = agent_core::context::ModelBudget::new(&model, 4096, 10)?;
+    model.set_output_tokens(model_budget.output_tokens);
+    println!("Model capacity: window={}, max_output={}", model_budget.limits.context_window, model_budget.limits.max_output_tokens);
+    println!("Input budget: {}, reserved_output={}, margin={}", model_budget.input_limit, model_budget.output_tokens, model_budget.margin);
     let task = env::args().nth(1).unwrap_or_else(||
         "请调用 read_page 读取当前页面，input 填 current。根据工具结果告诉我页面标题和校验码，不要猜测。".to_owned());
     let tools = [tools::read_page()];
@@ -31,7 +28,7 @@ fn main() -> Result<(), String> {
     ];
     let budget = ContextBudget { max_chars: 10000 };
     let mut context = agent_core::context::ContextUsage::default();
-    context.set_input_budget(Some(input_budget));
+    context.set_input_budget(Some(model_budget.input_limit));
     run_with_context(&mut messages, &mut model, &tools, 4, &budget, &mut context, |predicted, usage| {
         println!("Predicted input (rough): {predicted}");
         match usage {

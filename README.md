@@ -187,10 +187,10 @@ OpenAI 适配器将 `usage.prompt_tokens` 和 `usage.completion_tokens` 转换�
 | 预算 | `budget.rs` | 字符预算与可选 token 上限检查 |
 | 压缩 | `compaction.rs` | 仅保留接口 |
 
-为保持现有调用兼容，`ContextUsage` 暂时持有 `TokenBudget`，原有设置与检查方法委托预算模块执行。模型容量仍由宿主获取并计算预算；容量查询与缓存的接口调整留待后续。
+为保持现有调用兼容，`ContextUsage` 暂时持有 `TokenBudget`，原有设置与检查方法委托预算模块执行。预算模块的 `ModelBudget::new(model, requested_output, margin_percent)` 通过 `Model::limits()` 查询一次容量，保存容量、输出预留、安全余量与输入上限。切换模型或策略时重新创建；用量检查不会重新查询容量。
 
 上下文压缩预留 `context::ContextCompressor` 接口，实现位于 `context/compaction.rs`：输入只读历史，返回完整的新上下文或错误，不修改原始消息。当前仅定义扩展点，runner 尚未接入自动触发，也没有摘要或裁剪实现。后续应用压缩结果时需重置用量基准、重新检查预算，并保留必要消息与完整工具配对。
 
-桌面宿主启动时，将 `MODEL_API_URL` 的 `/chat/completions` 后缀替换为 `/models`，查询同一服务、同一凭据下的模型元数据。共享适配器 `parse_model_limits()` 精确匹配模型 ID，读取服务扩展字段 `context_window`、`max_output_tokens`，转换为 core 的 `ModelLimits`。这些字段不属于所有 OpenAI 兼容服务的统一契约；缺失、无效或模型不存在时明确报错，不猜测容量。
+桌面宿主启动时，以输出预留 4096、安全余量 10% 创建 `ModelBudget`。预算模块通过 `Model::limits()` 获取容量并计算输入上限。桌面 `HttpModel` 负责查询同一服务的 `/models`，协议适配层读取 `context_window`、`max_output_tokens`；这些是服务扩展字段，缺失或无效时明确报错，不猜测容量。
 
-宿主选择最多 4096 tokens 的输出预留（不超过模型输出上限），并通过请求的 `max_tokens` 生效；另选窗口的 10% 作为安全余量。`ModelLimits::input_budget()` 计算窗口减去这两项，检查是否仍有输入空间。模型容量来自服务端元数据，输出预留和安全余量是宿主策略。桌面宿主通过 `ContextUsage::set_input_budget(Some(input_budget))` 启用检查。runner 在调用模型前检查预测值，超过预算立即报错，保留历史和用量基准；等于预算允许发送。原有字符预算同时生效。预测并不精确，尤其服务端消息模板和分词规则会影响实际用量，不能保证服务端绝不超限。
+预算模块将输出预留限制在模型输出上限内，保存计算结果供后续复用。宿主将该输出预留应用于请求的 `max_tokens`，并把输入上限配置到 `ContextUsage`；每次请求前仍检查预测用量，超限保留历史并停止。切换模型或修改策略时需要重新创建预算，并重置旧用量基准。预测不是实际 tokenizer，不能保证服务端绝不超限。

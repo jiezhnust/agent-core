@@ -13,6 +13,19 @@ pub struct HttpModel {
 }
 
 impl Model for HttpModel {
+    fn limits(&self) -> Result<agent_core::ModelLimits, String> {
+        let base = self.url.strip_suffix("/chat/completions")
+            .ok_or("MODEL_API_URL must end with /chat/completions for metadata discovery")?;
+        let response = self.client.get(format!("{base}/models"))
+            .bearer_auth(&self.api_key).send().map_err(|_| "Model metadata request failed")?;
+        if !response.status().is_success() {
+            return Err(format!("Model metadata HTTP status: {}", response.status()));
+        }
+        let body = response.text().map_err(|_| "Failed to read model metadata")?;
+        openai::parse_model_limits(&body, &self.model)
+    }
+
+
     fn estimate_prompt(&self, messages: &[Message], tools: &[Tool]) -> Result<Option<u64>, String> {
         openai::estimate_prompt(messages, tools).map(Some)
     }
@@ -46,18 +59,6 @@ impl HttpModel {
                 .build().map_err(|_| "Failed to create HTTP client".to_owned())?,
             url, api_key, model, output_tokens: 4096,
         })
-    }
-
-    pub fn limits(&self) -> Result<agent_core::ModelLimits, String> {
-        let base = self.url.strip_suffix("/chat/completions")
-            .ok_or("MODEL_API_URL must end with /chat/completions for metadata discovery")?;
-        let response = self.client.get(format!("{base}/models"))
-            .bearer_auth(&self.api_key).send().map_err(|_| "Model metadata request failed")?;
-        if !response.status().is_success() {
-            return Err(format!("Model metadata HTTP status: {}", response.status()));
-        }
-        let body = response.text().map_err(|_| "Failed to read model metadata")?;
-        openai::parse_model_limits(&body, &self.model)
     }
 
     pub fn set_output_tokens(&mut self, tokens: u64) { self.output_tokens = tokens; }

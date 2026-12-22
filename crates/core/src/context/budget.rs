@@ -62,3 +62,50 @@ impl TokenBudget {
         Ok(predicted)
     }
 }
+
+/// 初始化时查询一次并保存容量与计算结果。切换模型或策略时重新创建。
+pub struct ModelBudget {
+    pub limits: crate::ModelLimits,
+    pub output_tokens: u64,
+    pub margin: u64,
+    pub input_limit: u64,
+}
+
+impl ModelBudget {
+    pub fn new(model: &impl crate::Model, requested_output: u64, margin_percent: u8) -> Result<Self, String> {
+        if margin_percent >= 100 { return Err("Invalid margin percentage".into()); }
+        let limits = model.limits()?;
+        let output_tokens = requested_output.min(limits.max_output_tokens);
+        let margin = (u128::from(limits.context_window) * u128::from(margin_percent) / 100) as u64;
+        let input_limit = limits.input_budget(output_tokens, margin)?;
+        Ok(Self { limits, output_tokens, margin, input_limit })
+    }
+}
+
+#[cfg(test)]
+mod model_budget_tests {
+    use super::*;
+    use std::cell::Cell;
+    struct CapacityModel(Cell<usize>);
+    impl crate::Model for CapacityModel {
+        fn limits(&self) -> Result<crate::ModelLimits, String> {
+            self.0.set(self.0.get() + 1);
+            Ok(crate::ModelLimits { context_window: 1000, max_output_tokens: 200 })
+        }
+        fn reply(&mut self, _: &[Message], _: &[crate::Tool]) -> Result<crate::ModelResponse, String> {
+            panic!("Budget discovery must not generate a reply")
+        }
+    }
+    #[test]
+    fn queries_once_and_retains_calculated_budget() {
+        let model = CapacityModel(Cell::new(0));
+        let budget = ModelBudget::new(&model, 4096, 10).unwrap();
+        assert_eq!((budget.output_tokens, budget.margin, budget.input_limit), (200, 100, 700));
+        let check = TokenBudget { input_limit: Some(budget.input_limit) };
+        assert!(check.check(700).is_ok());
+        assert!(check.check(701).is_err());
+        assert_eq!(model.0.get(), 1);
+        assert!(ModelBudget::new(&model, 0, 10).is_err());
+        assert!(ModelBudget::new(&model, 100, 100).is_err());
+    }
+}
