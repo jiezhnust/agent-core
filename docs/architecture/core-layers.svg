@@ -16,10 +16,15 @@
 <path d="M600 285V310" fill="none" stroke="#71849d" stroke-width="1.8"/>
 <path d="M600 310H205V350" class="line"/><path d="M600 310H465V350" class="line"/><path d="M600 310H725V350" class="line"/><path d="M600 310H985V350" class="line"/>
 <rect x="90" y="350" width="230" height="145" rx="10" class="box"/>
-<text x="205" y="380" class="label">会话</text>
-<rect x="104" y="402" width="96" height="30" rx="5" class="box"/><text x="152" y="422" class="body">消息历史</text>
-<rect x="210" y="402" width="96" height="30" rx="5" class="box"/><text x="258" y="422" class="body">用量状态</text>
-<rect x="104" y="444" width="202" height="30" rx="5" class="iface"/><text x="205" y="464" class="body">持久化</text>
+<text x="205" y="376" class="label">会话</text>
+<rect x="100" y="386" width="210" height="29" rx="5" class="box"/>
+<text x="205" y="405" class="body">会话管理</text>
+<rect x="100" y="421" width="101" height="30" rx="5" class="box"/>
+<text x="150" y="441" class="body">原始历史</text>
+<rect x="209" y="421" width="101" height="30" rx="5" class="iface"/>
+<text x="259" y="441" class="body">压缩记录</text>
+<rect x="100" y="457" width="210" height="29" rx="5" class="iface"/>
+<text x="205" y="477" class="body">存储接口</text>
 <rect x="350" y="350" width="230" height="145" rx="10" class="box"/>
 <text x="465" y="380" class="label">上下文</text>
 <rect x="364" y="402" width="96" height="30" rx="5" class="box"/><text x="412" y="422" class="body">组装</text>
@@ -34,7 +39,7 @@
 <rect x="870" y="350" width="230" height="145" rx="10" class="box"/>
 <text x="985" y="380" class="label">工具定义</text>
 <text x="985" y="420" class="body">名称 · 描述</text><text x="985" y="451" class="body">执行函数</text><text x="985" y="478" class="note">Tool · struct</text>
-<text x="600" y="529" class="note">会话与上下文并列；上下文不依赖 Session。压缩仅预留，流式回复尚未实现。</text>
+<text x="600" y="529" class="note">原始历史不被摘要覆盖；压缩记录待实现。存储接口未接入，压缩仅预留，流式回复未实现。</text>
 <rect x="610" y="605" width="230" height="140" rx="10" class="box"/>
 <text x="725" y="633" class="label">模型接入</text>
 <rect x="624" y="647" width="202" height="34" rx="5" class="box"/><text x="725" y="669" class="body">HttpModel</text>
