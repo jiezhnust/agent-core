@@ -197,13 +197,14 @@ mod tests {
                 Ok("Home".into())
             },
         }];
-        let mut messages = vec![
+        let messages = vec![
             Message::System("Answer using tool results.".into()),
             Message::User("Read page".into()),
         ];
-        agent_core::run(&mut messages, &mut model, &tools, 2, &agent_core::context::ContextBudget { max_chars: 10000 }).unwrap();
-        messages.push(Message::User("What page did you read?".into()));
-        agent_core::run(&mut messages, &mut model, &tools, 1, &agent_core::context::ContextBudget { max_chars: 10000 }).unwrap();
+        let mut session = agent_core::Session::new(messages);
+        agent_core::run(&mut session, &mut model, &tools, 2, &agent_core::context::ContextBudget { max_chars: 10000 }).unwrap();
+        session.messages.push(Message::User("What page did you read?".into()));
+        agent_core::run(&mut session, &mut model, &tools, 1, &agent_core::context::ContextBudget { max_chars: 10000 }).unwrap();
 
         assert_eq!(model.requests.len(), 3);
         let follow_up = &model.requests[2];
@@ -217,7 +218,7 @@ mod tests {
             {"role": "user", "content": "What page did you read?"}
         ]));
         assert_eq!(follow_up["tools"], model.requests[0]["tools"]);
-        assert_eq!(messages.last(), Some(&Message::Assistant("The page is Home".into())));
+        assert_eq!(session.messages.last(), Some(&Message::Assistant("The page is Home".into())));
     }
 
     #[test]

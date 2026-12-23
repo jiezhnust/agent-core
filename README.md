@@ -47,7 +47,7 @@ flowchart BT
 
 当前只有桌面宿主；未来鸿蒙、ESP32 宿主可以复用 core 与模型协议适配层，提供各自的网络和工具实现。
 
-core 内部由 `lib.rs` 统一导出，`message.rs` 定义消息，`model.rs` 定义模型接口与回复，`tool.rs` 定义工具，`runner.rs` 实现循环；`context/mod.rs` 管理上下文预算。
+core 内部由 `lib.rs` 统一导出，`session.rs` 定义会话状态，`message.rs` 定义消息，`model.rs` 定义模型接口与回复，`tool.rs` 定义工具，`runner.rs` 实现循环；`context/mod.rs` 管理上下文预算。
 
 根目录通过 Cargo workspace 管理三个 crate。core 不依赖适配层或宿主，也不感知鸿蒙、ESP32。各平台宿主可以复用协议转换，并提供自己的网络和工具实现。
 
@@ -60,27 +60,27 @@ cargo run -p agent-desktop --bin basic
 cargo test --workspace
 ```
 
-`run()` 借用宿主持有的 `&mut Vec<Message>`，循环调用 `Model::reply()`。模型返回工具调用时，核心查找并执行工具，把成功或失败结果追加到对话；模型返回最终回答时结束，返回 `Ok(())`。达到轮数上限则报错，已经追加的消息仍保留。上限按每次 `run()` 单独计算。
+`run()` 借用宿主持有的 `&mut Session`，循环调用 `Model::reply()`。模型返回工具调用时，核心查找并执行工具，把成功或失败结果追加到对话；模型返回最终回答时结束，返回 `Ok(())`。达到轮数上限则报错，已经追加的消息仍保留。上限按每次 `run()` 单独计算。
 
-连续会话由宿主复用同一个列表，每次调用前追加用户消息：
+连续会话由宿主复用同一个 `Session`，其中 `messages` 保存历史，`usage` 保存用量基准。每次调用前追加用户消息：
 
 ```rust
 let budget = agent_core::context::ContextBudget { max_chars: 10000 };
-let mut messages = vec![
+let mut session = agent_core::Session::new(vec![
     Message::System("根据用户信息和工具结果回答，不要猜测。".into()),
     Message::User("我的预算是100元".into()),
-];
-run(&mut messages, &mut model, &tools, 4, &budget)?;
+]);
+run(&mut session, &mut model, &tools, 4, &budget)?;
 
-messages.push(Message::User("刚才预算是多少？".into()));
-run(&mut messages, &mut model, &tools, 4, &budget)?;
+session.messages.push(Message::User("刚才预算是多少？".into()));
+run(&mut session, &mut model, &tools, 4, &budget)?;
 ```
 
 上下文预算规则独立放在 `crates/core/src/context/mod.rs`。每次请求模型前统计消息正文、工具调用 ID、名称、参数及成功/失败结果的 Unicode 字符数，允许等于上限，超限返回错误且不删除消息。不计工具定义、角色标签及 JSON 包装，也不是 token 估算，不能直接对应服务商的上下文窗口。当前不限制结果生成时的内存，也不自动裁剪或摘要；工具返回超长内容后，会在下一次模型调用前停止。
 
 系统指令由宿主提供，协议层转为 `role: "system"`，core 不内置业务提示词，也不保证模型一定遵循指令。
 
-宿主需要新会话时创建新的列表。core 不保存全局会话，也不在调用间清空列表；当前只保存在宿主内存，不包含持久化或上下文裁剪。
+宿主需要新会话时创建新的 `Session`。core 不保存全局会话，也不在调用间清空消息；当前只保存在宿主内存，不包含持久化或上下文裁剪。
 
 演示使用预设模型响应与虚拟页面，不调用真实模型或手机。目的是先看清消息流；后续由宿主替换模型与工具实现，接入真实场景。
 
@@ -174,7 +174,7 @@ OpenAI 适配器将 `usage.prompt_tokens` 和 `usage.completion_tokens` 转换�
 
 文本 token 粗估通过 `agent_core::context::estimate_tokens(text)` 使用，实现位于 `crates/core/src/context/token.rs`。参考 OpenCode 的 `Math.round(text.length / 4)`，使用 UTF-16 长度以保持与 JavaScript 一致。这不是实际 tokenizer，短文本可以得到 0，中文可能低估；已用于增量预测与可选 token 预算检查。
 
-`context::ContextUsage` 保存最近一次实际用量与消息位置。使用 `run_with_context()` 时，runner 在助手回复入历史后、工具执行前更新基准；预测值为上次输入加输出，再加新增消息粗估。首次或用量缺失时，桌面宿主通过模型协议适配层估算实际发送的消息和工具定义（含参数 schema）。通过 `set_input_budget(Some(limit))` 开启请求前 token 预算检查，默认关闭。跨次调用可复用同一个 ContextUsage；修改已有历史、工具或模型时须调用 `reset()`，不能将旧会话的基准用于新会话。桌面程序打印预测与实际输入供比较。
+`context::ContextUsage` 保存最近一次实际用量与消息位置。使用 `run_with_context()` 时，runner 在助手回复入历史后、工具执行前更新基准；预测值为上次输入加输出，再加新增消息粗估。首次或用量缺失时，桌面宿主通过模型协议适配层估算实际发送的消息和工具定义（含参数 schema）。通过 `set_input_budget(Some(limit))` 开启请求前 token 预算检查，默认关闭。跨次调用复用同一个 Session 及其 usage；修改已有历史、工具或模型时须调用 `reset()`，不能将旧会话的基准用于新会话。桌面程序打印预测与实际输入供比较。
 
 ## 模型容量与输入预算
 
@@ -194,3 +194,21 @@ OpenAI 适配器将 `usage.prompt_tokens` 和 `usage.completion_tokens` 转换�
 桌面宿主启动时，以输出预留 4096、安全余量 10% 创建 `ModelBudget`。预算模块通过 `Model::limits()` 获取容量并计算输入上限。桌面 `HttpModel` 负责查询同一服务的 `/models`，协议适配层读取 `context_window`、`max_output_tokens`；这些是服务扩展字段，缺失或无效时明确报错，不猜测容量。
 
 预算模块将输出预留限制在模型输出上限内，保存计算结果供后续复用。宿主将该输出预留应用于请求的 `max_tokens`，并把输入上限配置到 `ContextUsage`；每次请求前仍检查预测用量，超限保留历史并停止。切换模型或修改策略时需要重新创建预算，并重置旧用量基准。预测不是实际 tokenizer，不能保证服务端绝不超限。
+
+`Session` 由宿主持有，包含 `messages` 和 `usage`。`run`、`run_with_usage`、`run_with_context` 均接收 `&mut Session`；后者不再单独接收用量状态参数。修改历史、模型或工具后需调用 `session.usage.reset()`。尚无会话 ID、多会话调度或持久化。
+
+### 会话存储接口
+
+`SessionStore` 由 core 的会话模块定义、宿主实现：`save(key, &session)` 保存完整消息历史，`load(key)` 返回会话或 `None`，存储失败返回错误。key 暂由调用方提供，不自动生成 ID。恢复时重建默认用量状态，并重新配置预算；不盲用旧模型的用量基准。当前仅定义接口，不包含具体存储或自动保存时机，纯内存会话无需实现它。
+
+### 通过 ID 继续会话
+
+`SessionManager` 先提供内存管理：`create_session(system_prompt, input_limit)` 创建并返回 `SessionId`，`run(id, input, model, tools, max_turns, budget)` 追加输入并执行，`get_session(id)` 只读查询记录。宿主不再手动维护消息；底层接收 `&mut Session` 的接口继续保留。
+
+ID 仅在所属管理器生命周期内唯一，不能跨管理器混用，也不是持久化 ID。当前不支持持久化、删除、并发或自动检测模型与工具切换。同一会话应保持相同模型和工具。桌面真实模型示例运行两轮：先调用模拟页面工具，再依据保留的历史回答追问。
+
+### Windows 交互聊天
+
+双击仓库根目录 `chat.cmd`，或在 PowerShell 执行 `./hosts/desktop/chat.ps1`。启动脚本读取当前用户 `~/.config/opencode/opencode.json` 的 `vol` 配置，使用 `zhipu/glm-5.4`，仅向子进程传递凭据，不打印或复制密钥。需要本机 Rust 工具链和可用网络；启动时 `cargo run` 自动增量编译。
+
+输入一行文字并回车发送，`/new` 开启独立会话，`/exit` 退出。当前为非流式文字聊天，不配置工具；会话只在内存中，关闭窗口后不保留。需要其他模型时可自行配置三个 `MODEL_*` 环境变量，直接运行 `cargo run -p agent-desktop --bin chat`。

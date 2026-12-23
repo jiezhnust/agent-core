@@ -1,6 +1,6 @@
 //! 桌面宿主：负责配置与 HTTP，复用核心循环和共享协议转换。
 use agent_core::context::ContextBudget;
-use agent_core::{run_with_context, Message};
+use agent_core::{SessionManager, Message};
 use agent_desktop::{model::HttpModel, tools};
 use std::env;
 
@@ -22,26 +22,24 @@ fn main() -> Result<(), String> {
     let task = env::args().nth(1).unwrap_or_else(||
         "请调用 read_page 读取当前页面，input 填 current。根据工具结果告诉我页面标题和校验码，不要猜测。".to_owned());
     let tools = [tools::read_page()];
-    let mut messages = vec![
-        Message::System("你是设备助手。必须根据工具结果回答，不要猜测页面内容。".into()),
-        Message::User(task),
-    ];
+    let mut sessions = SessionManager::default();
+    let id = sessions.create_session(
+        "你是设备助手。根据工具结果或会话历史回答，不要猜测页面内容。",
+        Some(model_budget.input_limit),
+    )?;
     let budget = ContextBudget { max_chars: 10000 };
-    let mut context = agent_core::context::ContextUsage::default();
-    context.set_input_budget(Some(model_budget.input_limit));
-    run_with_context(&mut messages, &mut model, &tools, 4, &budget, &mut context, |predicted, usage| {
-        println!("Predicted input (rough): {predicted}");
-        match usage {
-            Some(usage) => println!("Tokens: input={}, output={}", usage.input_tokens, usage.output_tokens),
-            None => println!("Tokens: unavailable"),
-        }
-    })?;
-    for message in &messages {
+    sessions.run(id, &task, &mut model, &tools, 4, &budget)?;
+    if let Some(Message::Assistant(answer)) = sessions.get_session(id).and_then(|s| s.messages.last()) {
+        println!("First answer: {answer}");
+    }
+    sessions.run(id, "不要再次调用工具。根据刚才的记录，页面标题和校验码分别是什么？", &mut model, &tools, 4, &budget)?;
+    let session = sessions.get_session(id).ok_or("Session not found")?;
+    for message in &session.messages {
         if let Message::ToolCall { id, name, .. } = message {
             println!("Tool call: {name}, id={id}");
         }
     }
-    if let Some(Message::Assistant(answer)) = messages.last() {
+    if let Some(Message::Assistant(answer)) = session.messages.last() {
         println!("{answer}");
     }
     Ok(())

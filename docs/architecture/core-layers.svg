@@ -1,37 +1,51 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="1000" height="780" viewBox="0 0 1000 780">
-<defs><marker id="dep" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10Z" fill="#778da8"/></marker><marker id="impl" viewBox="0 0 12 12" refX="11" refY="6" markerWidth="10" markerHeight="10" orient="auto"><path d="M1 1L11 6L1 11Z" fill="white" stroke="#778da8"/></marker>
-<style>text{font-family:'Microsoft YaHei',sans-serif;text-anchor:middle;fill:#243449}.title{font-size:24px;font-weight:700}.label{font-size:19px;font-weight:600}.body{font-size:16px}.note{font-size:14px;fill:#607087}.module{fill:white;stroke:#b4c4d8;stroke-width:1.5}.interface{fill:#fff8e8;stroke:#bc913d;stroke-width:1.8;stroke-dasharray:6 4}.link{fill:none;stroke:#778da8;stroke-width:2}</style>
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="800" viewBox="0 0 1200 800">
+<defs>
+<marker id="dep" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10Z" fill="#71849d"/></marker>
+<marker id="impl" viewBox="0 0 12 12" refX="11" refY="6" markerWidth="10" markerHeight="10" orient="auto"><path d="M1 1L11 6L1 11Z" fill="white" stroke="#71849d"/></marker>
+<style>text{font-family:'Microsoft YaHei',sans-serif;text-anchor:middle;fill:#243449}.title{font-size:22px;font-weight:700}.label{font-size:18px;font-weight:600}.body{font-size:15px}.note{font-size:13px;fill:#607087}.box{fill:white;stroke:#b4c4d8;stroke-width:1.5}.iface{fill:#fff8e8;stroke:#bc913d;stroke-width:1.5;stroke-dasharray:6 4}.line{fill:none;stroke:#71849d;stroke-width:1.8;marker-end:url(#dep)}.realize{fill:none;stroke:#71849d;stroke-width:1.8;stroke-dasharray:6 4;marker-end:url(#impl)}</style>
 </defs>
-<rect width="1000" height="780" rx="16" fill="white"/>
-<text x="500" y="38" class="title">Agent 核心 · 控制循环协调三种能力</text>
-<rect x="220" y="65" width="560" height="80" rx="12" fill="#f2f5f9" stroke="#c8d2df"/>
-<text x="500" y="97" class="label">宿主</text>
-<text x="500" y="124" class="body">real_model.rs · 配置、组装与启动</text>
-<path d="M500 145V195" class="link" marker-end="url(#dep)"/>
-<text x="615" y="174" class="note">提供消息，调用 run</text>
-<rect x="55" y="195" width="890" height="350" rx="16" fill="#f1f6ff" stroke="#3975c6" stroke-width="2"/>
-<text x="130" y="226" class="label">core</text>
-<path d="M500 145V195" class="link" marker-end="url(#dep)"/>
-<rect x="340" y="240" width="320" height="80" rx="12" fill="#3975c6"/>
-<text x="500" y="273" class="label" style="fill:white">控制循环 · runner</text>
-<text x="500" y="300" class="body" style="fill:white">请求模型 → 执行工具 → 继续或结束</text>
-<path d="M500 320V350" class="link"/><path d="M500 350H220V385" class="link" marker-end="url(#dep)"/><path d="M500 350V385" class="link" marker-end="url(#dep)"/><path d="M500 350H780V385" class="link" marker-end="url(#dep)"/>
-<rect x="100" y="385" width="240" height="100" rx="10" class="module"/>
-<text x="220" y="417" class="label">上下文 · context</text>
-<rect x="112" y="429" width="102" height="23" rx="4" class="module"/><text x="163" y="446" class="note">组装</text><rect x="226" y="429" width="102" height="23" rx="4" class="module"/><text x="277" y="446" class="note">计量</text><rect x="112" y="457" width="102" height="23" rx="4" class="module"/><text x="163" y="474" class="note">预算</text><rect x="226" y="457" width="102" height="23" rx="4" class="interface"/><text x="277" y="474" class="note">压缩（预留）</text>
-<rect x="380" y="385" width="240" height="110" rx="10" class="interface"/>
-<text x="500" y="417" class="label">模型接口 · Model</text>
-<rect x="392" y="429" width="102" height="23" rx="4" class="module"/><text x="443" y="446" class="note">生成回复</text><rect x="506" y="429" width="102" height="23" rx="4" class="module"/><text x="557" y="446" class="note">获取容量</text><rect x="392" y="457" width="102" height="23" rx="4" class="module"/><text x="443" y="474" class="note">输入估算</text>
-<rect x="660" y="385" width="240" height="80" rx="10" class="interface"/>
-<text x="780" y="417" class="label">工具入口 · Tool</text>
-<text x="780" y="445" class="body">参数 → 执行函数 → 结果</text>
-<text x="500" y="511" class="body">Message：贯穿循环的消息记录（系统、用户、助手、工具调用与结果）</text>
-<path d="M500 620V495" class="link" stroke-dasharray="6 4" marker-end="url(#impl)"/><text x="533" y="566" class="note">实现</text><path d="M780 580V465" class="link" marker-end="url(#dep)"/>
-<rect x="345" y="580" width="310" height="150" rx="10" class="module"/>
-<text x="500" y="606" class="label">模型接入 · model.rs</text>
-<rect x="365" y="620" width="270" height="36" rx="6" fill="#f2f5f9"/><text x="500" y="643" class="body">HttpModel · HTTP / 认证 / 超时</text><path d="M500 656V675" class="link" marker-end="url(#dep)"/><rect x="365" y="675" width="270" height="36" rx="6" fill="#f2f5f9"/><text x="500" y="698" class="body">协议适配层 · openai-adapter crate</text>
-<rect x="660" y="580" width="240" height="65" rx="10" class="module"/>
-<text x="780" y="606" class="label">工具模块 · tools/</text>
-<text x="780" y="631" class="note">mod.rs · read_page 执行函数</text>
-<path d="M220 105H30V605H345" class="link" marker-end="url(#dep)"/><text x="17" y="370" class="note" transform="rotate(-90 17 370)">宿主组装模型接入</text><text x="500" y="762" class="note">实心箭头：使用方 → 被依赖方。虚线空心三角：实现。黄色虚线框：能力边界（Tool 为 struct）。</text>
+<rect width="1200" height="800" fill="white"/>
+<text x="600" y="34" class="title">Agent 架构</text>
+<rect x="300" y="58" width="600" height="70" rx="10" class="box"/>
+<text x="600" y="86" class="label">宿主</text><text x="600" y="112" class="note">配置 · 组装 · 启动 · 展示</text>
+<path d="M600 128V180" class="line"/>
+<rect x="65" y="180" width="1070" height="370" rx="14" fill="#f1f6ff" stroke="#3975c6" stroke-width="2"/>
+<text x="115" y="209" class="label">core</text>
+<rect x="450" y="220" width="300" height="65" rx="10" fill="#3975c6"/>
+<text x="600" y="248" class="label" style="fill:white">控制循环</text><text x="600" y="273" class="note" style="fill:white">模型 → 工具 → 继续或结束</text>
+<path d="M600 285V310" fill="none" stroke="#71849d" stroke-width="1.8"/>
+<path d="M600 310H205V350" class="line"/><path d="M600 310H465V350" class="line"/><path d="M600 310H725V350" class="line"/><path d="M600 310H985V350" class="line"/>
+<rect x="90" y="350" width="230" height="145" rx="10" class="box"/>
+<text x="205" y="380" class="label">会话</text>
+<rect x="104" y="402" width="96" height="30" rx="5" class="box"/><text x="152" y="422" class="body">消息历史</text>
+<rect x="210" y="402" width="96" height="30" rx="5" class="box"/><text x="258" y="422" class="body">用量状态</text>
+<rect x="104" y="444" width="202" height="30" rx="5" class="iface"/><text x="205" y="464" class="body">持久化</text>
+<rect x="350" y="350" width="230" height="145" rx="10" class="box"/>
+<text x="465" y="380" class="label">上下文</text>
+<rect x="364" y="402" width="96" height="30" rx="5" class="box"/><text x="412" y="422" class="body">组装</text>
+<rect x="470" y="402" width="96" height="30" rx="5" class="box"/><text x="518" y="422" class="body">计量</text>
+<rect x="364" y="444" width="96" height="30" rx="5" class="box"/><text x="412" y="464" class="body">预算</text>
+<rect x="470" y="444" width="96" height="30" rx="5" class="iface"/><text x="518" y="464" class="body">压缩</text>
+<rect x="610" y="350" width="230" height="145" rx="10" class="iface"/>
+<text x="725" y="380" class="label">模型接口</text>
+<rect x="624" y="402" width="96" height="30" rx="5" class="box"/><text x="672" y="422" class="body">生成回复</text>
+<rect x="730" y="402" width="96" height="30" rx="5" class="box"/><text x="778" y="422" class="body">获取容量</text>
+<rect x="624" y="444" width="96" height="30" rx="5" class="box"/><text x="672" y="464" class="body">输入估算</text>
+<rect x="870" y="350" width="230" height="145" rx="10" class="box"/>
+<text x="985" y="380" class="label">工具定义</text>
+<text x="985" y="420" class="body">名称 · 描述</text><text x="985" y="451" class="body">执行函数</text><text x="985" y="478" class="note">Tool · struct</text>
+<text x="600" y="529" class="note">会话与上下文并列；上下文不依赖 Session。压缩仅预留，流式回复尚未实现。</text>
+<rect x="610" y="605" width="230" height="140" rx="10" class="box"/>
+<text x="725" y="633" class="label">模型接入</text>
+<rect x="624" y="647" width="202" height="34" rx="5" class="box"/><text x="725" y="669" class="body">HttpModel</text>
+<path d="M725 681V699" class="line"/>
+<rect x="624" y="699" width="202" height="32" rx="5" class="box"/><text x="725" y="721" class="body">协议适配</text>
+<path d="M725 605V495" class="realize"/><text x="756" y="581" class="note">实现</text>
+<rect x="870" y="605" width="230" height="75" rx="10" class="box"/>
+<text x="985" y="635" class="label">工具实现</text><text x="985" y="662" class="note">tools/mod.rs</text>
+<path d="M985 605V495" class="line"/><text x="1040" y="581" class="note">使用定义</text>
+<path d="M900 93H1165V760H590V664H610" class="line"/>
+<path d="M1165 643H1100" class="line"/>
+<text x="1182" y="416" class="note" transform="rotate(-90 1182 416)">宿主组装模型与工具</text>
+<text x="600" y="788" class="note">实心箭头：代码依赖；虚线空心三角：实现接口。黄色虚线框：接口或预留能力。</text>
 </svg>
