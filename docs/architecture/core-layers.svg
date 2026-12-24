@@ -1,10 +1,10 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="800" viewBox="0 0 1200 800">
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="865" viewBox="0 0 1200 865">
 <defs>
 <marker id="dep" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10Z" fill="#71849d"/></marker>
 <marker id="impl" viewBox="0 0 12 12" refX="11" refY="6" markerWidth="10" markerHeight="10" orient="auto"><path d="M1 1L11 6L1 11Z" fill="white" stroke="#71849d"/></marker>
 <style>text{font-family:'Microsoft YaHei',sans-serif;text-anchor:middle;fill:#243449}.title{font-size:22px;font-weight:700}.label{font-size:18px;font-weight:600}.body{font-size:15px}.note{font-size:13px;fill:#607087}.box{fill:white;stroke:#b4c4d8;stroke-width:1.5}.iface{fill:#fff8e8;stroke:#bc913d;stroke-width:1.5;stroke-dasharray:6 4}.line{fill:none;stroke:#71849d;stroke-width:1.8;marker-end:url(#dep)}.realize{fill:none;stroke:#71849d;stroke-width:1.8;stroke-dasharray:6 4;marker-end:url(#impl)}</style>
 </defs>
-<rect width="1200" height="800" fill="white"/>
+<rect width="1200" height="865" fill="white"/>
 <text x="600" y="34" class="title">Agent 架构</text>
 <rect x="300" y="58" width="600" height="70" rx="10" class="box"/>
 <text x="600" y="86" class="label">宿主</text><text x="600" y="112" class="note">配置 · 组装 · 启动 · 展示</text>
@@ -40,17 +40,17 @@
 <text x="985" y="380" class="label">工具定义</text>
 <text x="985" y="420" class="body">名称 · 描述</text><text x="985" y="451" class="body">执行函数</text><text x="985" y="478" class="note">Tool · struct</text>
 <text x="600" y="529" class="note">原始历史不被摘要覆盖；压缩记录待实现。存储接口未接入，压缩仅预留，流式回复未实现。</text>
-<rect x="610" y="605" width="230" height="140" rx="10" class="box"/>
+<rect x="610" y="605" width="230" height="200" rx="10" class="box"/>
 <text x="725" y="633" class="label">模型接入</text>
-<rect x="624" y="647" width="202" height="34" rx="5" class="box"/><text x="725" y="669" class="body">HttpModel</text>
-<path d="M725 681V699" class="line"/>
-<rect x="624" y="699" width="202" height="32" rx="5" class="box"/><text x="725" y="721" class="body">协议适配</text>
+<rect x="624" y="647" width="202" height="34" rx="5" class="box"/><text x="725" y="669" class="body">HTTP 接入</text>
+
+<rect x="624" y="699" width="202" height="32" rx="5" class="iface"/><text x="725" y="721" class="body">SSE 解析</text><rect x="624" y="750" width="202" height="32" rx="5" class="box"/><text x="725" y="772" class="body">协议适配</text>
 <path d="M725 605V495" class="realize"/><text x="756" y="581" class="note">实现</text>
 <rect x="870" y="605" width="230" height="75" rx="10" class="box"/>
 <text x="985" y="635" class="label">工具实现</text><text x="985" y="662" class="note">tools/mod.rs</text>
 <path d="M985 605V495" class="line"/><text x="1040" y="581" class="note">使用定义</text>
-<path d="M900 93H1165V760H590V664H610" class="line"/>
+<path d="M900 93H1165V820H590V664H610" class="line"/>
 <path d="M1165 643H1100" class="line"/>
 <text x="1182" y="416" class="note" transform="rotate(-90 1182 416)">宿主组装模型与工具</text>
-<text x="600" y="788" class="note">实心箭头：代码依赖；虚线空心三角：实现接口。黄色虚线框：接口或预留能力。</text>
+<text x="600" y="851" class="note">实心箭头：代码依赖；虚线空心三角：实现接口。模型接入包含三个独立部分；SSE 解析待实现。</text>
 </svg>
