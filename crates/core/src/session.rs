@@ -49,6 +49,16 @@ impl SessionManager {
         Ok(id)
     }
 
+    pub fn run_stream(
+        &mut self, id: SessionId, input: &str, model: &mut impl crate::Model,
+        tools: &[crate::Tool], max_turns: usize, budget: &crate::context::ContextBudget,
+        on_text: impl FnMut(&str),
+    ) -> Result<(), String> {
+        let session = self.sessions.get_mut(&id).ok_or("Session not found")?;
+        session.messages.push(Message::User(input.into()));
+        crate::run_stream(session, model, tools, max_turns, budget, on_text)
+    }
+
     pub fn get_session(&self, id: SessionId) -> Option<&Session> {
         self.sessions.get(&id)
     }

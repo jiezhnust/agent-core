@@ -9,6 +9,13 @@ pub enum ModelReply {
 
 /// 真实模型适配或测试模型都实现这个接口。
 pub trait Model {
+    /// 同步流式入口；默认退化为一次完整文本回调。
+    fn stream(&mut self, messages: &[Message], tools: &[Tool], on_text: &mut dyn FnMut(&str)) -> Result<ModelResponse, String> {
+        let response = self.reply(messages, tools)?;
+        if let ModelReply::FinalAnswer(text) = &response.reply { on_text(text); }
+        Ok(response)
+    }
+
     /// 模型容量；未提供时明确失败。预算初始化时查询一次。
     fn limits(&self) -> Result<ModelLimits, String> {
         Err("Model capacity unavailable".into())

@@ -1,5 +1,5 @@
 //! 最小交互宿主：复用同一会话，模型连接参数从环境变量读取。
-use agent_core::{context::{ContextBudget, ModelBudget}, Message, SessionManager};
+use agent_core::{context::{ContextBudget, ModelBudget}, SessionManager};
 use agent_desktop::model::HttpModel;
 use std::{env, io::{self, Write}};
 
@@ -16,7 +16,7 @@ fn main() -> Result<(), String> {
     let system = "你是一个有帮助的助手。请使用用户的语言回答。";
     let mut id = sessions.create_session(system, Some(capacity.input_limit))?;
     let budget = ContextBudget { max_chars: usize::MAX };
-    println!("聊天已连接。输入 /new 新建会话，/exit 退出。当前回复为非流式，请等待完整回答。");
+    println!("聊天已连接。输入 /new 新建会话，/exit 退出。回答将逐段显示。");
     loop {
         print!("\n你：");
         io::stdout().flush().map_err(|_| "Failed to flush console")?;
@@ -33,13 +33,17 @@ fn main() -> Result<(), String> {
             "" => continue,
             _ => {}
         }
-        println!("正在思考……");
-        match sessions.run(id, input, &mut model, &[], 4, &budget) {
-            Ok(()) => {
-                if let Some(Message::Assistant(answer)) = sessions.get_session(id).and_then(|s| s.messages.last()) {
-                    println!("\n助手：{answer}");
-                }
-            }
+        print!("助手：");
+        io::stdout().flush().map_err(|_| "Failed to flush console")?;
+        let mut display_error = false;
+        let result = sessions.run_stream(id, input, &mut model, &[], 4, &budget, |text| {
+            print!("{text}");
+            if io::stdout().flush().is_err() { display_error = true; }
+        });
+        println!();
+        if display_error { return Err("Failed to display streaming response".into()); }
+        match result {
+            Ok(()) => {},
             Err(error) => eprintln!("本轮失败：{error}\n会话记录已保留；输入 /new 可重新开始。"),
         }
     }

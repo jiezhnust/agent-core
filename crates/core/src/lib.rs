@@ -10,7 +10,7 @@ pub mod tool;
 
 pub use message::Message;
 pub use model::{Model, ModelReply, ModelResponse, TokenUsage, ModelLimits};
-pub use runner::{run, run_with_usage, run_with_context};
+pub use runner::{run, run_stream, run_with_usage, run_with_context};
 pub use tool::Tool;
 
 pub mod session;

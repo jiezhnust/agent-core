@@ -1,5 +1,5 @@
 //! OpenAI 兼容 Chat Completions 的最小文本子集。
-//! 只转换 JSON，不发送请求。每轮支持一个文本工具调用，不支持流式响应或图片。
+//! 只转换 JSON，不发送请求。每轮支持一个文本工具调用，支持文本流式解析，不支持流式工具调用或图片。
 
 use agent_core::{Message, ModelReply, ModelResponse, Tool};
 use serde_json::{json, Value};
@@ -334,3 +334,5 @@ mod metadata_tests {
         assert!(parse_model_limits(r#"{"data":[{"id":"demo"}]}"#, "demo").is_err());
     }
 }
+
+pub mod streaming;

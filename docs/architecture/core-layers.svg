@@ -39,12 +39,12 @@
 <rect x="870" y="350" width="230" height="145" rx="10" class="box"/>
 <text x="985" y="380" class="label">工具定义</text>
 <text x="985" y="420" class="body">名称 · 描述</text><text x="985" y="451" class="body">执行函数</text><text x="985" y="478" class="note">Tool · struct</text>
-<text x="600" y="529" class="note">原始历史不被摘要覆盖；压缩记录待实现。存储接口未接入，压缩仅预留，流式回复未实现。</text>
+<text x="600" y="529" class="note">原始历史不被摘要覆盖；压缩记录待实现。存储接口未接入，压缩仅预留；已支持文本流式，工具流式未实现。</text>
 <rect x="610" y="605" width="230" height="200" rx="10" class="box"/>
 <text x="725" y="633" class="label">模型接入</text>
 <rect x="624" y="647" width="202" height="34" rx="5" class="box"/><text x="725" y="669" class="body">HTTP 接入</text>
 
-<rect x="624" y="699" width="202" height="32" rx="5" class="iface"/><text x="725" y="721" class="body">SSE 解析</text><rect x="624" y="750" width="202" height="32" rx="5" class="box"/><text x="725" y="772" class="body">协议适配</text>
+<rect x="624" y="699" width="202" height="32" rx="5" class="box"/><text x="725" y="721" class="body">SSE 解析</text><rect x="624" y="750" width="202" height="32" rx="5" class="box"/><text x="725" y="772" class="body">协议适配</text>
 <path d="M725 605V495" class="realize"/><text x="756" y="581" class="note">实现</text>
 <rect x="870" y="605" width="230" height="75" rx="10" class="box"/>
 <text x="985" y="635" class="label">工具实现</text><text x="985" y="662" class="note">tools/mod.rs</text>
@@ -52,5 +52,5 @@
 <path d="M900 93H1165V820H590V664H610" class="line"/>
 <path d="M1165 643H1100" class="line"/>
 <text x="1182" y="416" class="note" transform="rotate(-90 1182 416)">宿主组装模型与工具</text>
-<text x="600" y="851" class="note">实心箭头：代码依赖；虚线空心三角：实现接口。模型接入包含三个独立部分；SSE 解析待实现。</text>
+<text x="600" y="851" class="note">实心箭头：代码依赖；虚线空心三角：实现接口。模型接入包含三个独立部分；SSE 解析已接入。</text>
 </svg>

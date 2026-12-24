@@ -35,12 +35,30 @@ pub fn run_with_context(
     budget: &context::ContextBudget,
     mut on_usage: impl FnMut(u64, Option<crate::TokenUsage>),
 ) -> Result<(), String> {
+    run_loop(session, model, tools, max_turns, budget, &mut on_usage, None)
+}
+
+pub fn run_stream(
+    session: &mut Session, model: &mut impl Model, tools: &[Tool], max_turns: usize,
+    budget: &context::ContextBudget, mut on_text: impl FnMut(&str),
+) -> Result<(), String> {
+    run_loop(session, model, tools, max_turns, budget, &mut |_, _| {}, Some(&mut on_text))
+}
+
+fn run_loop(
+    session: &mut Session, model: &mut impl Model, tools: &[Tool], max_turns: usize,
+    budget: &context::ContextBudget, on_usage: &mut dyn FnMut(u64, Option<crate::TokenUsage>),
+    mut on_text: Option<&mut dyn FnMut(&str)>,
+) -> Result<(), String> {
     let Session { messages, usage: context } = session;
     for _ in 0..max_turns {
         let input = context::assemble(messages, tools);
         budget.check(input.messages)?;
         let predicted = context.check_request(model, input.messages, input.tools)?;
-        let response = model.reply(input.messages, input.tools)?;
+        let response = match on_text.as_deref_mut() {
+            Some(callback) => model.stream(input.messages, input.tools, callback)?,
+            None => model.reply(input.messages, input.tools)?,
+        };
         let usage = response.usage;
         match response.reply {
             ModelReply::FinalAnswer(answer) => {
@@ -267,5 +285,38 @@ mod tests {
         run(&mut session, &mut FollowUpModel, &[], 1, &crate::context::ContextBudget { max_chars: 10000 }).unwrap();
         assert_eq!(session.messages.len(), 6);
         assert_eq!(session.messages.last(), Some(&Message::Assistant("Home".into())));
+    }
+}
+
+#[cfg(test)]
+mod stream_tests {
+    use super::*;
+    struct StreamingModel { fail: bool }
+    impl Model for StreamingModel {
+        fn reply(&mut self, _: &[Message], _: &[Tool]) -> Result<crate::ModelResponse, String> {
+            panic!("Must use streaming entry")
+        }
+        fn stream(&mut self, _: &[Message], _: &[Tool], on_text: &mut dyn FnMut(&str)) -> Result<crate::ModelResponse, String> {
+            on_text("hello");
+            on_text(" world");
+            if self.fail { return Err("disconnected".into()); }
+            Ok(crate::ModelResponse {
+                reply: ModelReply::FinalAnswer("hello world".into()),
+                usage: Some(crate::TokenUsage { input_tokens: 10, output_tokens: 2 }),
+            })
+        }
+    }
+    #[test]
+    fn streams_deltas_and_commits_only_complete_reply() {
+        let mut session = Session::new(vec![Message::User("hi".into())]);
+        let budget = context::ContextBudget { max_chars: 1000 };
+        let mut deltas = Vec::new();
+        run_stream(&mut session, &mut StreamingModel { fail: false }, &[], 1, &budget, |s| deltas.push(s.to_owned())).unwrap();
+        assert_eq!(deltas, ["hello", " world"]);
+        assert_eq!(session.messages.last(), Some(&Message::Assistant("hello world".into())));
+        assert_eq!(session.usage.estimate(&session.messages, &[]), 12);
+        let before = format!("{:?}", session.messages);
+        assert!(run_stream(&mut session, &mut StreamingModel { fail: true }, &[], 1, &budget, |_| {}).is_err());
+        assert_eq!(format!("{:?}", session.messages), before);
     }
 }
