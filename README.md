@@ -22,7 +22,7 @@ hosts/desktop          桌面配置、HTTP、工具与演示 → core + adapter
 
 ![Agent 核心职责与协作](docs/architecture/core-layers.svg)
 
-流式文本已实现：协议适配层解析增量，core 通过回调交给宿主，完成后记录完整回复。流式工具调用尚未实现；现有工具闭环使用非流式接口。
+流式文本已实现：协议适配层解析增量，core 通过回调交给宿主，完成后记录完整回复。现已支持每次回复一个流式工具调用，完成并校验后由 core 执行。
 
 下面单独展示代码依赖方向：
 
@@ -221,6 +221,10 @@ ID 仅在所属管理器生命周期内唯一，不能跨管理器混用，也�
 
 `Model::stream(messages, tools, on_text)` 在同步调用期间发送文字增量，最终返回完整 `ModelResponse`。默认实现调用非流式 `reply()` 并回调一次；桌面 `HttpModel` 覆盖为真实 SSE。`run_stream` 和 `SessionManager::run_stream` 将回调传给模型并转交宿主，完成后才记录完整回复与实际用量。断流时显示过的文字不可撤回，但不会作为完整助手回复写入历史。
 
-桌面宿主使用不绑定 HTTP 的 `eventsource-stream` 解析 SSE 字节事件；OpenAI 适配层的 `streaming::TextStream` 只解析事件 data 中的模型 JSON。请求启用 `stream` 和 `stream_options.include_usage`，只有正常 `stop` 与 `[DONE]` 后才提交回答。错误、截断和不支持的工具增量明确报错，不自动重试。当前桌面流式入口要求工具列表为空；已有非流式工具闭环保留。SSE 库通过阻塞字节迭代器驱动，使用 futures 的执行辅助，不改变 core 同步接口。
+桌面宿主使用不绑定 HTTP 的 `eventsource-stream` 解析 SSE 字节事件；OpenAI 适配层的 `streaming::ResponseStream` 只解析事件 data 中的模型 JSON。请求启用 `stream` 和 `stream_options.include_usage`，只有正常 `stop` 与 `[DONE]` 后才提交回答。错误、截断和不支持的多工具增量明确报错，不自动重试。桌面流式入口可传入工具列表；已有非流式工具闭环保留。SSE 库通过阻塞字节迭代器驱动，使用 futures 的执行辅助，不改变 core 同步接口。
 
 Windows `chat.cmd` 现在逐段显示回答；每收到一段都会刷新控制台。仍不支持取消和会话持久化。
+
+### 单个流式工具调用
+
+`ResponseStream` 按 index 0 累积调用 ID、函数名和参数字符串；收到 `finish_reason: tool_calls` 及 `[DONE]` 后，复用完整回复解析器验证并返回 `ModelReply::CallTool`。core 使用原有循环执行工具、记录结果并再次流式请求模型。当前参数仍固定为 `{"input":"文本"}`，多个工具调用、缺失 ID、非法参数或中断均报错，不执行残缺调用。`real_model` 演示使用流式工具闭环；交互聊天仍默认不配置工具。

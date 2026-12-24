@@ -39,7 +39,7 @@
 <rect x="870" y="350" width="230" height="145" rx="10" class="box"/>
 <text x="985" y="380" class="label">工具定义</text>
 <text x="985" y="420" class="body">名称 · 描述</text><text x="985" y="451" class="body">执行函数</text><text x="985" y="478" class="note">Tool · struct</text>
-<text x="600" y="529" class="note">原始历史不被摘要覆盖；压缩记录待实现。存储接口未接入，压缩仅预留；已支持文本流式，工具流式未实现。</text>
+<text x="600" y="529" class="note">原始历史不被摘要覆盖；压缩记录待实现。存储接口未接入，压缩仅预留；已支持文本与单工具流式。</text>
 <rect x="610" y="605" width="230" height="200" rx="10" class="box"/>
 <text x="725" y="633" class="label">模型接入</text>
 <rect x="624" y="647" width="202" height="34" rx="5" class="box"/><text x="725" y="669" class="body">HTTP 接入</text>

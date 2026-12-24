@@ -28,7 +28,12 @@ fn main() -> Result<(), String> {
         Some(model_budget.input_limit),
     )?;
     let budget = ContextBudget { max_chars: 10000 };
-    sessions.run(id, &task, &mut model, &tools, 4, &budget)?;
+    sessions.run_stream(id, &task, &mut model, &tools, 4, &budget, |text| {
+        use std::io::Write;
+        print!("{text}");
+        let _ = std::io::stdout().flush();
+    })?;
+    println!();
     if let Some(Message::Assistant(answer)) = sessions.get_session(id).and_then(|s| s.messages.last()) {
         println!("First answer: {answer}");
     }

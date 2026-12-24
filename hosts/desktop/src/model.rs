@@ -17,8 +17,7 @@ impl Model for HttpModel {
         use std::io::Read;
         use eventsource_stream::Eventsource;
         use futures::StreamExt;
-        if !tools.is_empty() { return Err("Text streaming currently requires no tools".into()); }
-        let mut body: serde_json::Value = serde_json::from_str(&openai::build_request(&self.model, messages)?).map_err(|_| "Invalid request JSON")?;
+        let mut body: serde_json::Value = serde_json::from_str(&openai::build_request_with_tools(&self.model, messages, tools)?).map_err(|_| "Invalid request JSON")?;
         body["stream"] = true.into();
         body["stream_options"] = serde_json::json!({"include_usage":true});
         body["max_tokens"] = self.output_tokens.into();
@@ -40,7 +39,7 @@ impl Model for HttpModel {
             }
         });
         let mut events = futures::stream::iter(chunks).eventsource();
-        let mut parser = openai::streaming::TextStream::default();
+        let mut parser = openai::streaming::ResponseStream::default();
         while let Some(event) = futures::executor::block_on(events.next()) {
             let event = event.map_err(|_| "Failed to read SSE event")?;
             if parser.push(&event.data, on_text)? { break; }
