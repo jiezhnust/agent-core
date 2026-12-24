@@ -56,13 +56,21 @@ struct Index {
   private nextId: number = 0;
   private scroller: Scroller = new Scroller();
   private followBottom: boolean = true;
+  private userScrolling: boolean = false;
+  private scrollPending: boolean = false;
 
   aboutToAppear(): void {
     this.getUIContext().setKeyboardAvoidMode(KeyboardAvoidMode.RESIZE);
   }
 
   private scrollToLatest(): void {
-    if (this.followBottom) { setTimeout(() => { this.scroller.scrollEdge(Edge.Bottom); }, 0); }
+    if (!this.followBottom || this.scrollPending) { return; }
+    this.scrollPending = true;
+    setTimeout(() => {
+      this.scrollPending = false;
+      // A drag may have started after this layout update was queued.
+      if (this.followBottom) { this.scroller.scrollEdge(Edge.Bottom); }
+    }, 0);
   }
 
   private updateReply(id: number, text: string, failed: boolean = false): void {
@@ -126,10 +134,27 @@ struct Index {
           }.width('100%').padding({ left: 16, right: 16, top: 24, bottom: 24 })
         }
         .id('chatHistory').layoutWeight(1).width('100%').scrollBar(BarState.Off)
-        .onTouch((event: TouchEvent) => {
-          if (event.type === TouchType.Down) { this.followBottom = false; }
+        .onAreaChange((oldArea: Area, newArea: Area) => {
+          // RESIZE changes the viewport; follow the bottom after layout settles.
+          if (oldArea.height !== newArea.height || oldArea.width !== newArea.width) {
+            this.scrollToLatest();
+          }
         })
-        .onScrollStop(() => { this.followBottom = this.scroller.isAtEnd(); })
+        .onWillScroll((_x: number, _y: number, _state: ScrollState, source: ScrollSource) => {
+          if (source === ScrollSource.DRAG || source === ScrollSource.FLING ||
+              source === ScrollSource.OTHER_USER_INPUT || source === ScrollSource.SCROLL_BAR ||
+              source === ScrollSource.SCROLL_BAR_FLING) {
+            this.userScrolling = true;
+            this.followBottom = false;
+          }
+        })
+        .onScrollStop(() => {
+          // Programmatic scrolling and keyboard resizing must not change intent.
+          if (this.userScrolling) {
+            this.followBottom = this.scroller.isAtEnd();
+            this.userScrolling = false;
+          }
+        })
       }
 
       Column({ space: 8 }) {
