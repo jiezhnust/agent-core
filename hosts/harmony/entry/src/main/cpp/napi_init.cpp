@@ -1,17 +1,52 @@
 #include "napi/native_api.h"
 #include <memory>
 #include <string>
+#include <atomic>
 extern "C" char* agent_check_core();
 extern "C" void agent_string_free(char* text);
-extern "C" char* agent_chat(const char* path, const char* input);
+using TextCallback = void (*)(const unsigned char*, size_t, void*);
+extern "C" char* agent_chat_stream(const char* path, const char* input, TextCallback callback, void* context);
 
 struct ChatWork {
     napi_async_work work = nullptr;
     napi_deferred deferred = nullptr;
+    napi_threadsafe_function onText = nullptr;
+    std::atomic<bool> deliveryFailed{false};
     std::string path;
     std::string input;
     std::string result;
 };
+
+// Runs on the ArkTS thread. Queue data owns its UTF-8 bytes, never a Rust borrow.
+static void DeliverText(napi_env env, napi_value callback, void* context, void* data) {
+    std::unique_ptr<std::string> text(static_cast<std::string*>(data));
+    if (!env || !callback) { return; } // Environment shutdown: release queued data.
+    auto* job = static_cast<ChatWork*>(context);
+    napi_value value, receiver, ignored;
+    if (napi_create_string_utf8(env, text->data(), text->size(), &value) != napi_ok ||
+        napi_get_undefined(env, &receiver) != napi_ok ||
+        napi_call_function(env, receiver, callback, 1, &value, &ignored) != napi_ok) {
+        job->deliveryFailed = true;
+        bool pending = false;
+        napi_is_exception_pending(env, &pending);
+        if (pending) { napi_get_and_clear_last_exception(env, &ignored); }
+    }
+}
+
+// Runs synchronously on the native worker. Bounded queue applies backpressure.
+static void QueueText(const unsigned char* bytes, size_t length, void* context) noexcept {
+    auto* job = static_cast<ChatWork*>(context);
+    try {
+        auto text = std::make_unique<std::string>(reinterpret_cast<const char*>(bytes), length);
+        if (napi_call_threadsafe_function(job->onText, text.get(), napi_tsfn_blocking) == napi_ok) {
+            text.release();
+        } else {
+            job->deliveryFailed = true;
+        }
+    } catch (...) {
+        job->deliveryFailed = true;
+    }
+}
 
 static bool ReadString(napi_env env, napi_value value, std::string& output) {
     size_t length = 0;
@@ -28,45 +63,63 @@ static bool ReadString(napi_env env, napi_value value, std::string& output) {
 
 static void ExecuteChat(napi_env, void* data) {
     auto* job = static_cast<ChatWork*>(data);
-    char* result = agent_chat(job->path.c_str(), job->input.c_str());
+    char* result = agent_chat_stream(job->path.c_str(), job->input.c_str(), QueueText, job);
     job->result = result;
     agent_string_free(result);
 }
 
-static void CompleteChat(napi_env env, napi_status status, void* data) {
+// TSFN finalization runs after every queued text callback, so the Promise cannot
+// finish ahead of the final UI delta. This finalizer owns ChatWork's lifetime.
+static void FinalizeChat(napi_env env, void* data, void*) {
     std::unique_ptr<ChatWork> job(static_cast<ChatWork*>(data));
+    if (!env) { return; }
     napi_value value = nullptr;
-    if (status == napi_ok) {
+    if (!job->deliveryFailed) {
         napi_create_string_utf8(env, job->result.c_str(), job->result.size(), &value);
         napi_resolve_deferred(env, job->deferred, value);
     } else {
         napi_value message;
-        napi_create_string_utf8(env, "Native worker failed", NAPI_AUTO_LENGTH, &message);
+        napi_create_string_utf8(env, "Streaming callback failed", NAPI_AUTO_LENGTH, &message);
         napi_create_error(env, nullptr, message, &value);
         napi_reject_deferred(env, job->deferred, value);
     }
+}
+
+static void CompleteChat(napi_env env, napi_status status, void* data) {
+    auto* job = static_cast<ChatWork*>(data);
+    if (status != napi_ok) { job->result = "{\"ok\":false,\"error\":\"Native worker failed\"}"; }
     napi_delete_async_work(env, job->work);
+    napi_release_threadsafe_function(job->onText, napi_tsfn_release);
 }
 
 static napi_value Chat(napi_env env, napi_callback_info info) {
-    size_t count = 2;
-    napi_value args[2];
+    size_t count = 3;
+    napi_value args[3];
     auto job = std::make_unique<ChatWork>();
-    if (napi_get_cb_info(env, info, &count, args, nullptr, nullptr) != napi_ok || count != 2 ||
+    napi_valuetype callbackType;
+    if (napi_get_cb_info(env, info, &count, args, nullptr, nullptr) != napi_ok || count != 3 ||
+        napi_typeof(env, args[2], &callbackType) != napi_ok || callbackType != napi_function ||
         !ReadString(env, args[0], job->path) || !ReadString(env, args[1], job->input)) {
-        napi_throw_type_error(env, nullptr, "chat requires config path and input strings");
+        napi_throw_type_error(env, nullptr, "chat requires config path, input and onText callback");
         return nullptr;
     }
     napi_value promise, name;
     napi_create_string_utf8(env, "AgentCloudChat", NAPI_AUTO_LENGTH, &name);
     if (napi_create_promise(env, &job->deferred, &promise) != napi_ok) { return nullptr; }
-    if (napi_create_async_work(env, nullptr, name, ExecuteChat, CompleteChat, job.get(), &job->work) != napi_ok ||
-        napi_queue_async_work(env, job->work) != napi_ok) {
+    if (napi_create_threadsafe_function(env, args[2], nullptr, name, 64, 1,
+        job.get(), FinalizeChat, job.get(), DeliverText, &job->onText) != napi_ok) {
         napi_value message, error;
-        napi_create_string_utf8(env, "Cannot queue native worker", NAPI_AUTO_LENGTH, &message);
+        napi_create_string_utf8(env, "Cannot create streaming callback", NAPI_AUTO_LENGTH, &message);
         napi_create_error(env, nullptr, message, &error);
         napi_reject_deferred(env, job->deferred, error);
+        return promise;
+    }
+    if (napi_create_async_work(env, nullptr, name, ExecuteChat, CompleteChat, job.get(), &job->work) != napi_ok ||
+        napi_queue_async_work(env, job->work) != napi_ok) {
+        job->result = "{\"ok\":false,\"error\":\"Cannot queue native worker\"}";
         if (job->work) { napi_delete_async_work(env, job->work); }
+        napi_release_threadsafe_function(job->onText, napi_tsfn_release);
+        job.release(); // FinalizeChat releases it after the queue is drained.
         return promise;
     }
     job.release();

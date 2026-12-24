@@ -11,11 +11,7 @@ name = "agent-desktop"
 version = "0.1.0"
 dependencies = [
  "agent-core",
- "agent-openai-adapter",
- "eventsource-stream",
- "futures",
- "reqwest",
- "serde_json",
+ "agent-model-http",
 ]
 
 [[package]]
@@ -23,7 +19,18 @@ name = "agent-harmony-bridge"
 version = "0.1.0"
 dependencies = [
  "agent-core",
+ "agent-model-http",
+ "serde_json",
+]
+
+[[package]]
+name = "agent-model-http"
+version = "0.1.0"
+dependencies = [
+ "agent-core",
  "agent-openai-adapter",
+ "eventsource-stream",
+ "futures",
  "reqwest",
  "serde_json",
 ]

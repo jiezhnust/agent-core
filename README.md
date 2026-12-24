@@ -11,8 +11,9 @@
 ```text
 crates/core            核心接口、消息、循环、上下文管理
 crates/openai-adapter  共享模型协议转换 → core
-hosts/desktop          桌面配置、HTTP、工具与演示 → core + adapter
-hosts/harmony          鸿蒙 ArkTS 页面、N-API 与 Rust 桥接 → core
+crates/model-http     共享 Rust HTTP / SSE 模型接入 → core + adapter
+hosts/desktop          桌面配置、工具与演示 → core + model-http
+hosts/harmony          鸿蒙 UI、原生桥接与配置 → core + model-http
 ```
 
 鸿蒙宿主通过原生异步工作线程调用 Rust core，并复用协议适配层接入云端模型；
@@ -34,22 +35,26 @@ hosts/harmony          鸿蒙 ArkTS 页面、N-API 与 Rust 桥接 → core
 flowchart BT
     Core["核心 · agent-core<br/>Model 接口、消息类型、执行循环、上下文"]
     Adapter["模型协议适配层 · agent-openai-adapter<br/>core 数据与模型服务 JSON 协议互转"]
-    Host["宿主 · agent-desktop<br/>配置、HTTP、工具、组装启动"]
+    Transport["模型接入 · agent-model-http<br/>HTTP、SSE，实现 Model"]
+    Host["宿主 · desktop / harmony<br/>配置、工具、组装启动、展示"]
 
     Adapter -->|使用核心数据类型| Core
-    Host -->|实现 Model，调用 run| Core
-    Host -->|调用协议转换函数| Adapter
+    Transport -->|实现 Model| Core
+    Transport -->|调用协议转换函数| Adapter
+    Host -->|调用 run / run_stream| Core
+    Host -->|创建并注入 HttpModel| Transport
 ```
 
 箭头表示代码依赖：使用方指向被依赖方。core 不依赖模型协议适配层或宿主。
 
 - **core** 定义 `Model` 接口与通用数据类型，负责 agent 执行流程。
 - **模型协议适配层** 辅助宿主实现 core 接口，只负责协议数据转换，不负责 HTTP，也不直接实现 `Model`。
-- **宿主** 同时依赖两者：其中的 `HttpModel` 组合协议转换与 HTTP，实现 `Model`，再由宿主创建实例并注入 core。
+- **共享模型接入** `agent-model-http` 实现 `Model`，组合 HTTP、SSE 解码与协议转换。
+- **宿主** 依赖 core 和共享模型接入，创建 `HttpModel` 并注入 core；配置、UI 和平台桥接仍由宿主负责。
 
-运行时：宿主调用 `run()` → core 调用 `Model::reply()` → 宿主的 `HttpModel` 使用协议适配层构造请求、发送 HTTP、解析响应 → core 根据回复继续执行。代码依赖方向与运行时调用方向不同。
+运行时：宿主调用 `run()` → core 调用 `Model::reply()` → 共享 `HttpModel` 使用协议适配层构造请求、发送 HTTP、解析响应 → core 根据回复继续执行。代码依赖方向与运行时调用方向不同。
 
-当前只有桌面宿主；未来鸿蒙、ESP32 宿主可以复用 core 与模型协议适配层，提供各自的网络和工具实现。
+当前桌面与鸿蒙宿主复用同一个 Rust HTTP / SSE 接入；未来 ESP32 宿主可以复用 core 与协议适配层，按运行环境选择传输实现。
 
 core 内部由 `lib.rs` 统一导出，`session.rs` 定义会话状态，`message.rs` 定义消息，`model.rs` 定义模型接口与回复，`tool.rs` 定义工具，`runner.rs` 实现循环；`context/mod.rs` 管理上下文预算。
 
@@ -107,7 +112,7 @@ cargo test -p agent-openai-adapter
 
 ## 第三课：接入真实模型
 
-阅读 [桌面入口](hosts/desktop/src/bin/real_model.rs) → [模型接入](hosts/desktop/src/model.rs) → [具体工具](hosts/desktop/src/tools/mod.rs)。入口负责配置、组装与启动；`HttpModel` 实现 `Model::reply()`，调用共享协议转换，再由 `reqwest` 发送 HTTP。核心没有增加网络依赖；HTTP 客户端仅由桌面宿主依赖。
+阅读 [桌面入口](hosts/desktop/src/bin/real_model.rs) → [共享模型接入](crates/model-http/src/lib.rs) → [具体工具](hosts/desktop/src/tools/mod.rs)。入口负责配置、组装与启动；`HttpModel` 实现 `Model::reply()`，调用共享协议转换，再由 `reqwest` 发送 HTTP。核心没有增加网络依赖；HTTP 客户端位于共享 `agent-model-http` crate。
 
 PowerShell 中先设置 `MODEL_API_URL`（完整 Chat Completions 地址）、`MODEL_NAME`、`MODEL_API_KEY` 三个环境变量，再运行：
 
@@ -115,7 +120,7 @@ PowerShell 中先设置 `MODEL_API_URL`（完整 Chat Completions 地址）、`M
 cargo run -p agent-desktop --bin real_model
 ```
 
-密钥不要写入源码或提交。默认任务让真实模型调用模拟 `read_page`，工具返回页面标题和校验码，再由模型回答，最多调用模型四轮。请求超时为 120 秒，HTTP 失败返回状态码，不自动重试。协议转换在 `crates/openai-adapter`，网络接入在宿主 `src/model.rs`，工具实现在 `src/tools/mod.rs`，由 `src/lib.rs` 导出。已通过 `vol / zhipu/glm-5.4` 实测闭环，尚未读取真实手机页面。
+密钥不要写入源码或提交。默认任务让真实模型调用模拟 `read_page`，工具返回页面标题和校验码，再由模型回答，最多调用模型四轮。请求超时为 120 秒，HTTP 失败返回状态码，不自动重试。协议转换在 `crates/openai-adapter`，HTTP / SSE 网络接入在 `crates/model-http`，工具实现在 `src/tools/mod.rs`，由 `src/lib.rs` 导出。已通过 `vol / zhipu/glm-5.4` 实测闭环，尚未读取真实手机页面。
 
 ## 架构视图
 
@@ -223,12 +228,14 @@ ID 仅在所属管理器生命周期内唯一，不能跨管理器混用，也�
 
 ### 同步文本流式输出
 
-`Model::stream(messages, tools, on_text)` 在同步调用期间发送文字增量，最终返回完整 `ModelResponse`。默认实现调用非流式 `reply()` 并回调一次；桌面 `HttpModel` 覆盖为真实 SSE。`run_stream` 和 `SessionManager::run_stream` 将回调传给模型并转交宿主，完成后才记录完整回复与实际用量。断流时显示过的文字不可撤回，但不会作为完整助手回复写入历史。
+`Model::stream(messages, tools, on_text)` 在同步调用期间发送文字增量，最终返回完整 `ModelResponse`。默认实现调用非流式 `reply()` 并回调一次；共享 `HttpModel` 覆盖为真实 SSE，桌面与鸿蒙均复用。`run_stream` 和 `SessionManager::run_stream` 将回调传给模型并转交宿主，完成后才记录完整回复与实际用量。断流时显示过的文字不可撤回，但不会作为完整助手回复写入历史。
 
-桌面宿主使用不绑定 HTTP 的 `eventsource-stream` 解析 SSE 字节事件；OpenAI 适配层的 `streaming::ResponseStream` 只解析事件 data 中的模型 JSON。请求启用 `stream` 和 `stream_options.include_usage`，只有正常 `stop` 与 `[DONE]` 后才提交回答。错误、截断和不支持的多工具增量明确报错，不自动重试。桌面流式入口可传入工具列表；已有非流式工具闭环保留。SSE 库通过阻塞字节迭代器驱动，使用 futures 的执行辅助，不改变 core 同步接口。
+共享模型接入使用不绑定 HTTP 的 `eventsource-stream` 解析 SSE 字节事件；OpenAI 适配层的 `streaming::ResponseStream` 只解析事件 data 中的模型 JSON。请求启用 `stream` 和 `stream_options.include_usage`，只有正常 `stop` 与 `[DONE]` 后才提交回答。错误、截断和不支持的多工具增量明确报错，不自动重试。桌面流式入口可传入工具列表；已有非流式工具闭环保留。SSE 库通过阻塞字节迭代器驱动，使用 futures 的执行辅助，不改变 core 同步接口。
 
 Windows `chat.cmd` 现在逐段显示回答；每收到一段都会刷新控制台。仍不支持取消和会话持久化。
 
 ### 单个流式工具调用
 
 `ResponseStream` 按 index 0 累积调用 ID、函数名和参数字符串；收到 `finish_reason: tool_calls` 及 `[DONE]` 后，复用完整回复解析器验证并返回 `ModelReply::CallTool`。core 使用原有循环执行工具、记录结果并再次流式请求模型。当前参数仍固定为 `{"input":"文本"}`，多个工具调用、缺失 ID、非法参数或中断均报错，不执行残缺调用。`real_model` 演示使用流式工具闭环；交互聊天仍默认不配置工具。
+
+鸿蒙流式展示：Rust `run_stream` → C ABI 字节回调 → N-API 线程安全函数 → ArkTS 文本增量。原生队列有界，Promise 在排队回调处理完成后结束；断流的部分文字标为未完成，core 不提交不完整回复。

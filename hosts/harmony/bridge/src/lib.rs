@@ -1,6 +1,6 @@
 //! First native integration check: execute the real core with a local test model.
 use agent_core::{context::ContextBudget, Message, Model, ModelReply, ModelResponse, SessionManager, Tool};
-use std::ffi::{c_char, CString};
+use std::ffi::{c_char, c_void, CString};
 mod cloud;
 
 /// # Safety
@@ -8,12 +8,28 @@ mod cloud;
 /// Returns owned JSON; release with agent_string_free.
 #[no_mangle]
 pub unsafe extern "C" fn agent_chat(path: *const c_char, input: *const c_char) -> *mut c_char {
+    agent_chat_stream(path, input, None, std::ptr::null_mut())
+}
+
+/// # Safety
+/// Inputs must be valid NUL-terminated UTF-8. The optional callback and context
+/// must remain valid until this call returns. Each borrowed UTF-8 chunk is valid
+/// only during the callback; its byte length is explicit (text may contain NUL).
+/// The callback runs synchronously on the calling worker, and must not throw.
+/// Returns owned JSON; release with agent_string_free.
+#[no_mangle]
+pub unsafe extern "C" fn agent_chat_stream(
+    path: *const c_char, input: *const c_char,
+    on_text: Option<extern "C" fn(*const u8, usize, *mut c_void)>, context: *mut c_void,
+) -> *mut c_char {
     let result = std::panic::catch_unwind(|| {
         if path.is_null() || input.is_null() { return "{\"ok\":false,\"error\":\"Null input\"}".into(); }
         let path = std::ffi::CStr::from_ptr(path).to_str();
         let input = std::ffi::CStr::from_ptr(input).to_str();
         match (path, input) {
-            (Ok(path), Ok(input)) => cloud::send(path, input),
+            (Ok(path), Ok(input)) => cloud::send(path, input, &mut |text| {
+                if let Some(callback) = on_text { callback(text.as_ptr(), text.len(), context); }
+            }),
             _ => "{\"ok\":false,\"error\":\"Invalid UTF-8\"}".into(),
         }
     }).unwrap_or_else(|_| "{\"ok\":false,\"error\":\"Rust bridge panicked\"}".into());

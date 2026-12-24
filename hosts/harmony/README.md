@@ -1,10 +1,10 @@
 # HarmonyOS host
 
 ArkTS → asynchronous N-API C++ worker → Rust `agent-core` → HTTPS cloud model.
-The UI sends text into one in-memory core session. The HarmonyOS model
-implementation reuses `agent-openai-adapter` to build requests and parse replies.
+The UI sends text into one in-memory core session. Both desktop and HarmonyOS use `agent-model-http` for HTTP and SSE; it reuses
+`agent-openai-adapter` to build requests and parse model events.
 It discovers the model capacity once and applies the core token budget.
-This first chat uses complete responses; mobile streaming and tools are not wired yet.
+Text streams into the UI while it is generated. Mobile tools are not wired yet.
 Core remains unchanged and has no HarmonyOS dependencies.
 
 ## Build on this Windows workstation
@@ -45,3 +45,14 @@ not an encrypted production secret manager; uninstalling the app removes it.
 Tap **Send**. Follow-up messages use the same session until the app process exits.
 Requests run on a native worker; the UI disables Send while a request is running.
 There is no automatic retry, persistence, cancellation, or background execution.
+
+## Streaming boundary
+
+Rust's shared HTTP transport decodes SSE with `eventsource-stream`, then passes
+model event data to `ResponseStream` in the protocol adapter. Core forwards text
+through the synchronous callback and records the reply only after valid completion.
+The C ABI copies each borrowed UTF-8 fragment into a bounded N-API thread-safe
+queue (64 events). ArkTS receives those fragments on its own thread and updates
+the UI. The Promise settles after the queue has drained; the final full reply
+replaces the partial view rather than appending a duplicate. The status displays
+the number of received chunks. Interrupted text is labelled incomplete.
