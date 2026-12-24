@@ -19,6 +19,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "agent-harmony-bridge"
+version = "0.1.0"
+dependencies = [
+ "agent-core",
+ "agent-openai-adapter",
+ "reqwest",
+ "serde_json",
+]
+
+[[package]]
 name = "agent-openai-adapter"
 version = "0.1.0"
 dependencies = [

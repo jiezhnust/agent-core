@@ -1,0 +1,13 @@
+[package]
+name = "agent-harmony-bridge"
+version = "0.1.0"
+edition = "2021"
+
+[lib]
+crate-type = ["staticlib", "rlib"]
+
+[dependencies]
+agent-core = { path = "../../../crates/core" }
+agent-openai-adapter = { path = "../../../crates/openai-adapter" }
+reqwest = { version = "0.12", default-features = false, features = ["blocking", "rustls-tls"] }
+serde_json = "1"

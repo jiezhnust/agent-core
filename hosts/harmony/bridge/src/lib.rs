@@ -1,0 +1,84 @@
+//! First native integration check: execute the real core with a local test model.
+use agent_core::{context::ContextBudget, Message, Model, ModelReply, ModelResponse, SessionManager, Tool};
+use std::ffi::{c_char, CString};
+mod cloud;
+
+/// # Safety
+/// Both inputs must be valid NUL-terminated UTF-8 strings for this call.
+/// Returns owned JSON; release with agent_string_free.
+#[no_mangle]
+pub unsafe extern "C" fn agent_chat(path: *const c_char, input: *const c_char) -> *mut c_char {
+    let result = std::panic::catch_unwind(|| {
+        if path.is_null() || input.is_null() { return "{\"ok\":false,\"error\":\"Null input\"}".into(); }
+        let path = std::ffi::CStr::from_ptr(path).to_str();
+        let input = std::ffi::CStr::from_ptr(input).to_str();
+        match (path, input) {
+            (Ok(path), Ok(input)) => cloud::send(path, input),
+            _ => "{\"ok\":false,\"error\":\"Invalid UTF-8\"}".into(),
+        }
+    }).unwrap_or_else(|_| "{\"ok\":false,\"error\":\"Rust bridge panicked\"}".into());
+    CString::new(result).expect("JSON escapes NUL").into_raw()
+}
+
+struct TestModel;
+impl Model for TestModel {
+    fn reply(&mut self, messages: &[Message], _: &[Tool]) -> Result<ModelResponse, String> {
+        let users = messages.iter().filter(|message| matches!(message, Message::User(_))).count();
+        Ok(ModelReply::FinalAnswer(format!("Rust core OK: {users} user messages")).into())
+    }
+}
+
+fn check_core() -> Result<String, String> {
+    let mut sessions = SessionManager::default();
+    let id = sessions.create_session("Native bridge test", None)?;
+    let budget = ContextBudget { max_chars: 4096 };
+    for input in ["first", "second"] {
+        sessions.run(id, input, &mut TestModel, &[], 1, &budget)?;
+    }
+    match sessions.get_session(id).and_then(|session| session.messages.last()) {
+        Some(Message::Assistant(text)) => Ok(text.clone()),
+        _ => Err("No assistant reply".into()),
+    }
+}
+
+/// Owned UTF-8 string; release it with agent_string_free.
+#[no_mangle]
+pub extern "C" fn agent_check_core() -> *mut c_char {
+    let result = std::panic::catch_unwind(check_core)
+        .unwrap_or_else(|_| Err("Rust bridge panicked".into()))
+        .unwrap_or_else(|error| format!("ERROR: {error}"));
+    CString::new(result).expect("Bridge status contains no NUL").into_raw()
+}
+
+/// # Safety
+/// `text` must be null or a live pointer returned by agent_check_core, freed once.
+#[no_mangle]
+pub unsafe extern "C" fn agent_string_free(text: *mut c_char) {
+    if !text.is_null() { drop(CString::from_raw(text)); }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn native_entry_runs_two_turns_in_one_core_session() {
+        let result = agent_check_core();
+        unsafe {
+            assert_eq!(std::ffi::CStr::from_ptr(result).to_str().unwrap(), "Rust core OK: 2 user messages");
+            agent_string_free(result);
+        }
+    }
+
+    #[test]
+    fn cloud_entry_reports_configuration_errors_without_panicking() {
+        let path = CString::new("nonexistent-model-config.json").unwrap();
+        let input = CString::new("hello").unwrap();
+        unsafe {
+            let result = agent_chat(path.as_ptr(), input.as_ptr());
+            let value: serde_json::Value = serde_json::from_str(std::ffi::CStr::from_ptr(result).to_str().unwrap()).unwrap();
+            assert_eq!(value["ok"], false);
+            assert_eq!(value["error"], "Model config missing from app private files");
+            agent_string_free(result);
+        }
+    }
+}

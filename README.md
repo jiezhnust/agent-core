@@ -12,7 +12,11 @@
 crates/core            核心接口、消息、循环、上下文管理
 crates/openai-adapter  共享模型协议转换 → core
 hosts/desktop          桌面配置、HTTP、工具与演示 → core + adapter
+hosts/harmony          鸿蒙 ArkTS 页面、N-API 与 Rust 桥接 → core
 ```
+
+鸿蒙宿主通过原生异步工作线程调用 Rust core，并复用协议适配层接入云端模型；
+构建与运行说明见 [HarmonyOS host](hosts/harmony/README.md)。
 
 ### 依赖关系
 
