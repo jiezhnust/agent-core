@@ -3,9 +3,10 @@
 #include <string>
 #include <atomic>
 extern "C" char* agent_check_core();
+extern "C" char* agent_list();
 extern "C" void agent_string_free(char* text);
 using TextCallback = void (*)(const unsigned char*, size_t, void*);
-extern "C" char* agent_chat_stream_cancellable(const char* path, const char* input, TextCallback callback, void* context, const void* cancel);
+extern "C" char* agent_chat_agent_stream_cancellable(const char* path, const char* input, const char* agent, TextCallback callback, void* context, const void* cancel);
 extern "C" void* agent_cancel_new();
 extern "C" void agent_cancel(const void* handle);
 extern "C" void agent_cancel_free(void* handle);
@@ -19,6 +20,7 @@ struct ChatWork {
     std::atomic<bool> deliveryFailed{false};
     std::string path;
     std::string input;
+    std::string agent;
     std::string result;
 };
 
@@ -79,7 +81,7 @@ static bool ReadString(napi_env env, napi_value value, std::string& output) {
 
 static void ExecuteChat(napi_env, void* data) {
     auto* job = static_cast<ChatWork*>(data);
-    char* result = agent_chat_stream_cancellable(job->path.c_str(), job->input.c_str(), QueueText, job, job->cancel);
+    char* result = agent_chat_agent_stream_cancellable(job->path.c_str(), job->input.c_str(), job->agent.c_str(), QueueText, job, job->cancel);
     job->result = result;
     agent_string_free(result);
 }
@@ -114,14 +116,14 @@ static napi_value Chat(napi_env env, napi_callback_info info) {
         napi_throw_error(env, nullptr, "A chat request is already running");
         return nullptr;
     }
-    size_t count = 3;
-    napi_value args[3];
+    size_t count = 4;
+    napi_value args[4];
     auto job = std::make_unique<ChatWork>();
     napi_valuetype callbackType;
-    if (napi_get_cb_info(env, info, &count, args, nullptr, nullptr) != napi_ok || count != 3 ||
+    if (napi_get_cb_info(env, info, &count, args, nullptr, nullptr) != napi_ok || count != 4 ||
         napi_typeof(env, args[2], &callbackType) != napi_ok || callbackType != napi_function ||
-        !ReadString(env, args[0], job->path) || !ReadString(env, args[1], job->input)) {
-        napi_throw_type_error(env, nullptr, "chat requires config path, input and onText callback");
+        !ReadString(env, args[0], job->path) || !ReadString(env, args[1], job->input) || !ReadString(env, args[3], job->agent)) {
+        napi_throw_type_error(env, nullptr, "chat requires config path, input, onText callback and agent ID");
         return nullptr;
     }
     napi_value promise, name;
@@ -159,13 +161,22 @@ static napi_value CheckCore(napi_env env, napi_callback_info) {
     }
     return result;
 }
+static napi_value ListAgents(napi_env env, napi_callback_info) {
+    char* text = agent_list();
+    napi_value value;
+    napi_status status = napi_create_string_utf8(env, text, NAPI_AUTO_LENGTH, &value);
+    agent_string_free(text);
+    if (status != napi_ok) { napi_throw_error(env, nullptr, "Cannot list agents"); return nullptr; }
+    return value;
+}
 static napi_value Init(napi_env env, napi_value exports) {
     napi_property_descriptor methods[] = {
+        {"listAgents", nullptr, ListAgents, nullptr, nullptr, nullptr, napi_default, nullptr},
         {"checkCore", nullptr, CheckCore, nullptr, nullptr, nullptr, napi_default, nullptr},
         {"chat", nullptr, Chat, nullptr, nullptr, nullptr, napi_default, nullptr},
         {"cancelChat", nullptr, CancelChat, nullptr, nullptr, nullptr, napi_default, nullptr}
     };
-    napi_define_properties(env, exports, 3, methods);
+    napi_define_properties(env, exports, 4, methods);
     return exports;
 }
 static napi_module module = {1, 0, nullptr, Init, "agent_bridge", nullptr, {0}};

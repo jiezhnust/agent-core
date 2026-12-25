@@ -2,6 +2,7 @@
 use agent_core::{context::ContextBudget, Message, Model, ModelReply, ModelResponse, SessionManager, Tool};
 use std::ffi::{c_char, c_void, CString};
 mod cloud;
+mod agents;
 mod tools;
 
 /// The caller owns this one-shot handle until its worker and callbacks finish.
@@ -55,12 +56,24 @@ pub unsafe extern "C" fn agent_chat_stream_cancellable(
     on_text: Option<extern "C" fn(*const u8, usize, *mut c_void)>, context: *mut c_void,
     cancel: *const agent_core::CancellationToken,
 ) -> *mut c_char {
+    agent_chat_agent_stream_cancellable(path, input, b"assistant\0".as_ptr().cast(), on_text, context, cancel)
+}
+
+/// # Safety
+/// Same requirements as agent_chat_stream_cancellable; agent is a UTF-8 C string.
+#[no_mangle]
+pub unsafe extern "C" fn agent_chat_agent_stream_cancellable(
+    path: *const c_char, input: *const c_char, agent: *const c_char,
+    on_text: Option<extern "C" fn(*const u8, usize, *mut c_void)>, context: *mut c_void,
+    cancel: *const agent_core::CancellationToken,
+) -> *mut c_char {
     let result = std::panic::catch_unwind(|| {
-        if path.is_null() || input.is_null() { return "{\"ok\":false,\"error\":\"Null input\"}".into(); }
+        if path.is_null() || input.is_null() || agent.is_null() { return "{\"ok\":false,\"error\":\"Null input\"}".into(); }
         let path = std::ffi::CStr::from_ptr(path).to_str();
         let input = std::ffi::CStr::from_ptr(input).to_str();
-        match (path, input) {
-            (Ok(path), Ok(input)) => cloud::send(path, input,
+        let agent = std::ffi::CStr::from_ptr(agent).to_str();
+        match (path, input, agent) {
+            (Ok(path), Ok(input), Ok(agent)) => cloud::send(path, agent, input,
                 &cancel.as_ref().cloned().unwrap_or_default(), &mut |text| {
                 if let Some(callback) = on_text { callback(text.as_ptr(), text.len(), context); }
             }),
@@ -68,6 +81,11 @@ pub unsafe extern "C" fn agent_chat_stream_cancellable(
         }
     }).unwrap_or_else(|_| "{\"ok\":false,\"error\":\"Rust bridge panicked\"}".into());
     CString::new(result).expect("JSON escapes NUL").into_raw()
+}
+
+#[no_mangle]
+pub extern "C" fn agent_list() -> *mut c_char {
+    CString::new(agents::list().unwrap_or_else(|_| "[]".into())).expect("JSON escapes NUL").into_raw()
 }
 
 struct TestModel;

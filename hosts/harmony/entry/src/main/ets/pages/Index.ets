@@ -1,9 +1,11 @@
-import { chat, cancelChat } from 'libagent_bridge.so';
+import { chat, cancelChat, listAgents } from 'libagent_bridge.so';
 import { common } from '@kit.AbilityKit';
 import { KeyboardAvoidMode } from '@kit.ArkUI';
 import { ReplyMarkdown } from '../components/ReplyMarkdown';
 
 interface ChatResult { ok: boolean; cancelled?: boolean; answer?: string; error?: string; }
+interface AgentChoice { id: string; name: string; }
+
 @Observed
 class ChatMessage {
   id: number;
@@ -62,6 +64,9 @@ struct MessageBubble {
 @Entry
 @Component
 struct Index {
+  @State agentIndex: number = 0;
+  @State agents: AgentChoice[] = [];
+  private conversations: Map<string, ChatMessage[]> = new Map<string, ChatMessage[]>();
   @State input: string = '';
   @State messages: ChatMessage[] = [];
   @State busy: boolean = false;
@@ -75,6 +80,7 @@ struct Index {
 
   aboutToAppear(): void {
     this.getUIContext().setKeyboardAvoidMode(KeyboardAvoidMode.RESIZE);
+    this.agents = JSON.parse(listAgents()) as AgentChoice[];
   }
 
   private scrollToLatest(): void {
@@ -94,6 +100,17 @@ struct Index {
       message.failed = failed;
       message.stopped = stopped;
     }
+    this.scrollToLatest();
+  }
+
+  private switchAgent(index: number): void {
+    if (this.busy || index === this.agentIndex || index < 0 || index >= this.agents.length) { return; }
+    this.getUIContext().getFocusController().clearFocus();
+    this.conversations.set(this.agents[this.agentIndex].id, this.messages);
+    this.agentIndex = index;
+    this.messages = this.conversations.get(this.agents[index].id) ?? [];
+    this.input = '';
+    this.followBottom = true;
     this.scrollToLatest();
   }
 
@@ -124,7 +141,7 @@ struct Index {
         if (this.stopRequested) { return; }
         partial += text;
         this.updateReply(replyId, partial);
-      })) as ChatResult;
+      }, this.agents[this.agentIndex].id)) as ChatResult;
       if (result.ok) {
         this.updateReply(replyId, result.answer ?? '');
       } else if (result.cancelled) {
@@ -140,15 +157,29 @@ struct Index {
   build() {
     Column() {
       Row() {
-        Text('对话').fontSize(18).fontWeight(FontWeight.Medium).fontColor('#222222')
+        if (this.agents[this.agentIndex]?.id === 'yangming') {
+          Image($r('app.media.yangming_avatar')).width(32).height(32)
+            .objectFit(ImageFit.Cover).borderRadius(16).margin({ right: 8 })
+            .accessibilityText('阳明先生头像').id('agentAvatar')
+        }
+        Select(this.agents.map((agent: AgentChoice): SelectOption => ({ value: agent.name })))
+          .selected(this.agentIndex).value(this.agents[this.agentIndex]?.name ?? '选择助手')
+          .font({ size: 18, weight: FontWeight.Medium }).fontColor('#222222')
+          .backgroundColor(Color.Transparent).enabled(!this.busy).id('agentSelector')
+          .onSelect((index: number) => { this.switchAgent(index); })
         Blank()
         Text(this.stopRequested ? '正在停止…' : this.busy ? '正在回复…' : 'GLM-5.4').id('chatStatus')
           .fontSize(12).fontColor('#AAAAAA')
       }.height(56).padding({ left: 24, right: 24 }).width('100%')
 
       if (this.messages.length === 0) {
-        Column() {
-          Text('有什么可以帮你？').fontSize(22).fontColor('#333333')
+        Column({ space: 20 }) {
+          if (this.agents[this.agentIndex]?.id === 'yangming') {
+            Image($r('app.media.yangming_avatar')).width(80).height(80)
+              .objectFit(ImageFit.Cover).borderRadius(40)
+              .accessibilityText('阳明先生头像').id('agentWelcomeAvatar')
+          }
+          Text(this.agents[this.agentIndex]?.id === 'yangming' ? '此刻，你有什么心事？' : '有什么可以帮你？').fontSize(22).fontColor('#333333')
         }.width('100%').layoutWeight(1).justifyContent(FlexAlign.Center)
       } else {
         Scroll(this.scroller) {

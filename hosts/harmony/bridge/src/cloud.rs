@@ -23,12 +23,13 @@ struct Chat {
 }
 
 impl Chat {
-    fn new(path: &str, cancel: &CancellationToken) -> Result<Self, String> {
+    fn new(path: &str, agent: &str, cancel: &CancellationToken) -> Result<Self, String> {
         let mut model = model_from_file(path)?;
         let budget = ModelBudget::new_cancellable(&model, 4096, 10, cancel)?;
         model.set_output_tokens(budget.output_tokens);
         let mut sessions = SessionManager::default();
-        let id = sessions.create_session("你是一个简洁的中文助手。查询当前时间时调用 get_current_time，不要猜测。用户未指定时区时使用 +08:00，并在回答中注明时区。", Some(budget.input_limit))?;
+        let definition = crate::agents::definition(agent)?;
+        let id = sessions.create_session(definition["instructions"].as_str().ok_or("Missing instructions")?, Some(budget.input_limit))?;
         Ok(Self { model, sessions, id })
     }
 
@@ -43,14 +44,15 @@ impl Chat {
     }
 }
 
-pub fn send(path: &str, input: &str, cancel: &CancellationToken, on_text: &mut dyn FnMut(&str)) -> String {
-    static CHAT: OnceLock<Mutex<Option<Chat>>> = OnceLock::new();
+pub fn send(path: &str, agent: &str, input: &str, cancel: &CancellationToken, on_text: &mut dyn FnMut(&str)) -> String {
+    static CHAT: OnceLock<Mutex<std::collections::BTreeMap<String, Chat>>> = OnceLock::new();
     let result = (|| {
         cancel.check()?;
         if input.trim().is_empty() { return Err("Message is empty".to_owned()); }
-        let mut guard = CHAT.get_or_init(|| Mutex::new(None)).lock().map_err(|_| "Session lock failed")?;
-        if guard.is_none() { *guard = Some(Chat::new(path, cancel)?); }
-        let chat = guard.as_mut().ok_or("Session not initialized")?;
+        let mut guard = CHAT.get_or_init(|| Mutex::new(std::collections::BTreeMap::new())).lock().map_err(|_| "Session lock failed")?;
+        crate::agents::definition(agent)?;
+        if !guard.contains_key(agent) { guard.insert(agent.to_owned(), Chat::new(path, agent, cancel)?); }
+        let chat = guard.get_mut(agent).ok_or("Session not initialized")?;
         let result = chat.send(input, cancel, on_text);
         #[cfg(debug_assertions)]
         if let Some(session) = chat.sessions.get_session(chat.id) {

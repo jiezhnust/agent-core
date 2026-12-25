@@ -14,3 +14,6 @@
 # DevEco's local signing configuration includes credentials and absolute paths.
 /build-profile.json5
 **/model.local.json
+
+# Generated from the shared agent portrait by build.ps1
+entry/src/main/resources/base/media/yangming_avatar.jpg

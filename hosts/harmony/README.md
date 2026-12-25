@@ -1,7 +1,7 @@
 # HarmonyOS host
 
 ArkTS → asynchronous N-API C++ worker → Rust `agent-core` → HTTPS cloud model.
-The UI sends text into one in-memory core session. Both desktop and HarmonyOS use `agent-model-http` for HTTP and SSE; it reuses
+The UI sends text into one in-memory core session per agent. Both desktop and HarmonyOS use `agent-model-http` for HTTP and SSE; it reuses
 `agent-openai-adapter` to build requests and parse model events.
 It discovers the model capacity once and applies the core token budget.
 Text streams into the UI while it is generated. The host provides the read-only
@@ -83,3 +83,20 @@ the number of received chunks. Interrupted text is labelled incomplete.
 Debug builds save `last-run-diagnostics.json` beside the private model config after a request. It records only call IDs, tool names, result success flags and answer completion for the latest user turn; prompts, model text, tool outputs and credentials are excluded. Consecutive call events before result events confirm one batch. This is test diagnostics, not session persistence.
 
 On 2026-12-25, the signed debug HAP was installed on Pura 70 and tested through the chat UI with GLM-5.4. One response produced two `get_current_time` calls, both succeeded, and the assistant displayed UTC and +08:00 timestamps. Local evidence is in `build-logs/phone-multi-tool-diagnostics.json` and `build-logs/phone-multi-tool.png` (ignored by Git).
+
+## Shared agents and switching
+
+`agents/assistant/agent.json` and `agents/yangming/agent.json` contain shared names
+and instructions. The Harmony Rust host bundles them with `include_str!`; core
+has no dependency on definitions. Rebuild the app after editing a definition.
+The header selector switches between the general assistant and 阳明先生.
+Each agent owns one ongoing in-memory session and its own visible history.
+Switching back resumes it; switching is disabled during a response. Draft text is
+cleared when switching. Definitions are shared data, not duplicated personas.
+The Yangming mentor uses no reference library yet and must not invent quotations.
+No chat history survives app process termination; persistence remains future work.
+The desktop host does not yet load these definitions.
+
+Verified on Pura 70 with live GLM-5.4: the mentor received marker `YM7319`; after switching, the general assistant reported `NONE`; switching back restored the mentor history and it returned `YM7319`. The signed debug build and all 51 workspace tests passed. Screenshot: `build-logs/phone-agent-switch.png`.
+
+The Yangming header and empty conversation view use the user-supplied portrait in `agents/yangming/avatar.jpg`. `build.ps1` copies it into generated app media; circular clipping is applied by ArkUI without editing the source image.

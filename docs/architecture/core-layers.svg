@@ -6,8 +6,14 @@
 </defs>
 <rect width="1200" height="865" fill="white"/>
 <text x="600" y="34" class="title">Agent 架构</text>
-<rect x="300" y="58" width="600" height="70" rx="10" class="box"/>
+<!-- Shared configuration is beside the host, not an execution layer. -->
+<rect x="390" y="58" width="420" height="70" rx="10" class="box"/>
 <text x="600" y="86" class="label">宿主</text><text x="600" y="112" class="note">配置 · 组装 · 启动 · 展示</text>
+<rect x="900" y="58" width="235" height="70" rx="10" fill="#f0f8f4" stroke="#79a68f" stroke-width="1.5"/>
+<text x="1017" y="86" class="label">共享 Agent 定义</text>
+<text x="1017" y="112" class="note">名称 · 指令</text>
+<path d="M810 93H900" class="line"/>
+<text x="855" y="82" class="note">加载</text>
 <path d="M600 128V180" class="line"/>
 <rect x="65" y="180" width="1070" height="370" rx="14" fill="#f1f6ff" stroke="#3975c6" stroke-width="2"/>
 <text x="115" y="209" class="label">core</text>
@@ -39,13 +45,13 @@
 <rect x="870" y="350" width="230" height="145" rx="10" class="box"/>
 <text x="985" y="380" class="label">工具定义</text>
 <text x="985" y="420" class="body">名称 · 描述</text><text x="985" y="451" class="body">执行函数</text><text x="985" y="478" class="note">Tool · struct</text>
-<text x="600" y="529" class="note">原始历史不被摘要覆盖；压缩记录待实现。存储接口未接入，压缩仅预留；已支持文本与单工具流式。</text>
+<text x="600" y="529" class="note">原始历史不被摘要覆盖；压缩记录待实现。存储接口未接入，压缩仅预留；已支持文本与多工具流式。</text>
 <rect x="90" y="605" width="230" height="100" rx="10" class="box" style="stroke-dasharray:6 4"/>
 <text x="205" y="635" class="label">文件存储</text>
 <text x="205" y="663" class="body">JSON · 桌面端</text>
 <text x="205" y="688" class="note">待实现</text>
 <path d="M205 605V486" class="realize"/><text x="236" y="581" class="note">实现</text>
-<path d="M300 93H35V655H90" class="line"/>
+<path d="M390 93H35V655H90" class="line"/>
 <text x="22" y="416" class="note" transform="rotate(-90 22 416)">宿主保存与恢复</text>
 <rect x="610" y="605" width="230" height="200" rx="10" class="box"/>
 <text x="725" y="633" class="label">模型接入</text>
@@ -56,7 +62,7 @@
 <rect x="870" y="605" width="230" height="75" rx="10" class="box"/>
 <text x="985" y="635" class="label">工具实现</text><text x="985" y="662" class="note">tools/mod.rs</text>
 <path d="M985 605V495" class="line"/><text x="1040" y="581" class="note">使用定义</text>
-<path d="M900 93H1165V820H590V664H610" class="line"/>
+<path d="M780 128V148H1165V820H590V664H610" class="line"/>
 <path d="M1165 643H1100" class="line"/>
 <text x="1182" y="416" class="note" transform="rotate(-90 1182 416)">宿主组装模型与工具</text>
 <text x="600" y="851" class="note">实心箭头：代码依赖；虚线空心三角：实现接口。HTTP / SSE 由 model-http 共享；协议由 openai-adapter 共享。</text>

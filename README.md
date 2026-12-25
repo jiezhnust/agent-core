@@ -25,6 +25,8 @@ hosts/harmony          鸿蒙 UI、原生桥接与配置 → core + model-http
 
 实线框表示职责模块，黄色虚线框表示能力边界：`Model` 是 trait，由宿主实现；`Tool` 是含执行函数的结构体，由宿主配置。具体模型与工具实现在 core 外。压缩等预留细节不在主图展开。
 
+共享 Agent 定义位于宿主与 core 之外；当前 `agents/*/agent.json` 包含名称和指令，由鸿蒙宿主打包加载。桌面端加载、工具声明和参考资料尚未实现。每个 agent 保留独立的内存会话，切换时恢复；core 不依赖 Agent 定义或其文件格式。
+
 ![Agent 核心职责与协作](docs/architecture/core-layers.svg)
 
 流式文本已实现：协议适配层解析增量，core 通过回调交给宿主，完成后记录完整回复。现已支持每次回复多个流式工具调用，完成并校验后由 core 执行。

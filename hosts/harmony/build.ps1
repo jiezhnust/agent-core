@@ -16,6 +16,7 @@ New-Item -ItemType Directory -Force $logDir | Out-Null
 
 Push-Location $PSScriptRoot
 try {
+    Copy-Item -LiteralPath (Join-Path $PSScriptRoot '../../agents/yangming/avatar.jpg') -Destination (Join-Path $PSScriptRoot 'entry/src/main/resources/base/media/yangming_avatar.jpg')
     # Windows PowerShell treats native stderr as an error record, even on success.
     # Check native exit codes explicitly while still capturing both output streams.
     $ErrorActionPreference = 'Continue'
