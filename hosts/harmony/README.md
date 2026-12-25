@@ -141,3 +141,35 @@ the composer. No changes to Rust core are required.
 Official API: https://developer.huawei.com/consumer/en/doc/harmonyos-references/hms-ai-speechrecognizer/
 
 Verified on Pura 70: microphone permission prompt appeared; the user confirmed that “你好。” was transcribed via the new microphone button, then sent and answered by the model. A second listening session showed “正在聆听…”; pressing Home and returning cleared recording state. Signed debug build and installation passed. This was not an airplane-mode test.
+
+## Yangming conversation theme
+
+The Yangming agent uses a warm paper background, dark ink text, ink-colored send
+control and more spacious dialogue. Neither agent shows an idle model label;
+the header still shows active reply/stop status. A separate backdrop extends
+through the system safe areas while controls remain above the gesture area.
+Markdown, tables and code backgrounds follow the same palette. Switching to the
+general assistant restores the original neutral theme. This is host presentation
+only; prompts, stored histories, voice input and Rust core are unchanged.
+
+Verified on Pura 70: a live mentor reply streamed and rendered on the warm theme; switching to the general assistant restored its neutral composer, then switching back restored the mentor theme. The follow-up signed debug build/install passed; `build-logs/yangming-bottom.png` confirms the warm backdrop reaches the bottom gesture area with the composer above it.
+
+
+## Agent sidebar
+
+Swipe right from the left 24 vp edge, or tap the header avatar/name, to open the
+sidebar. Agents show portraits and a check for the current selection. Selecting
+an agent resumes its own conversation; switching remains disabled during a reply.
+Swipe left, tap outside, use the close button, or press Back to dismiss. Opening
+cancels dictation and dismisses the keyboard without sending the draft. The
+sidebar currently contains agent switching, leaving space for future actions.
+
+Verified on Pura 70: edge swipe opens, header tap opens, left swipe/outside tap/Back dismiss, and both agents retain their histories. Signed debug build/install passed (exit 0); final layout screenshot: build-logs/sidebar-final.png. Build logs: build-logs/hap.log.
+
+Yangming is selected on startup (looked up by agent ID). Header portraits bind
+directly to observed selection state so switching updates both name and avatar.
+Verified on Pura 70 after signed build/install: cold launch selects Yangming; switching to the general assistant and back updates the header portrait correctly. Screenshot: build-logs/yangming-avatar-fixed.png.
+
+The mentor composer uses light paper (#FCFAF6), a subtle warm-gray outline,
+and an ink microphone/send control instead of the previous beige palette.
+Verified on Pura 70 after signed build/install: empty and focused typed composer states; test draft cleared without sending. Screenshots: build-logs/composer-paper.png and build-logs/composer-paper-active.png.

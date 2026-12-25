@@ -3,6 +3,7 @@ import { Tokens } from '@lidary/markdown';
 /** Explicit column widths avoid the renderer's first column filling the viewport. */
 @ComponentV2
 export struct MarkdownTable {
+  @Param immersive: boolean = false;
   @Param @Require table: Tokens.Table;
 
   private columnWidth(index: number): number {
@@ -22,15 +23,15 @@ export struct MarkdownTable {
   cells(row: Tokens.TableCell[], header: boolean) {
     Row() {
       ForEach(row, (cell: Tokens.TableCell, index: number) => {
-        Text(cell.text).fontSize(16).fontColor('#222222')
+        Text(cell.text).fontSize(16).fontColor(this.immersive ? '#3B342B' : '#222222')
           .fontWeight(header ? FontWeight.Medium : FontWeight.Normal)
           .textAlign(cell.align === 'right' ? TextAlign.End :
             cell.align === 'center' ? TextAlign.Center : TextAlign.Start)
           .copyOption(CopyOptions.InApp).padding(12).width(this.columnWidth(index))
       })
     }.width(this.tableWidth()).constraintSize({ minHeight: 44 })
-    .backgroundColor(header ? '#F5F5F5' : '#FFFFFF')
-    .border({ width: { bottom: 1 }, color: '#E9E9E9' })
+    .backgroundColor(this.immersive ? (header ? '#EEE5D7' : '#F7F2E8') : (header ? '#F5F5F5' : '#FFFFFF'))
+    .border({ width: { bottom: 1 }, color: this.immersive ? '#E4D8C7' : '#E9E9E9' })
   }
 
   build() {
