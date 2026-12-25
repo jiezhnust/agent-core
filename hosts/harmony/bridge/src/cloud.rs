@@ -27,9 +27,13 @@ impl Chat {
         let mut model = model_from_file(path)?;
         let budget = ModelBudget::new_cancellable(&model, 4096, 10, cancel)?;
         model.set_output_tokens(budget.output_tokens);
-        let mut sessions = SessionManager::default();
+        let directory = std::path::Path::new(path).parent().ok_or("Invalid config path")?.join("sessions");
+        let mut sessions = SessionManager::with_store(crate::session_store::FileSessionStore::new(directory));
         let definition = crate::agents::definition(agent)?;
-        let id = sessions.create_session(definition["instructions"].as_str().ok_or("Missing instructions")?, Some(budget.input_limit))?;
+        let id = match sessions.restore_session(agent, Some(budget.input_limit))? {
+            Some(id) => id,
+            None => sessions.create_session_with_key(agent, definition["instructions"].as_str().ok_or("Missing instructions")?, Some(budget.input_limit))?,
+        };
         Ok(Self { model, sessions, id })
     }
 

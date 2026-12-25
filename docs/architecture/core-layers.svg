@@ -45,11 +45,11 @@
 <rect x="870" y="350" width="230" height="145" rx="10" class="box"/>
 <text x="985" y="380" class="label">工具定义</text>
 <text x="985" y="420" class="body">名称 · 描述</text><text x="985" y="451" class="body">执行函数</text><text x="985" y="478" class="note">Tool · struct</text>
-<text x="600" y="529" class="note">原始历史不被摘要覆盖；压缩记录待实现。存储接口未接入，压缩仅预留；已支持文本与多工具流式。</text>
+<text x="600" y="529" class="note">原始历史不被摘要覆盖；压缩记录待实现。存储支持运行前后保存与恢复，压缩仅预留；已支持文本与多工具流式。</text>
 <rect x="90" y="605" width="230" height="100" rx="10" class="box" style="stroke-dasharray:6 4"/>
 <text x="205" y="635" class="label">文件存储</text>
-<text x="205" y="663" class="body">JSON · 桌面端</text>
-<text x="205" y="688" class="note">待实现</text>
+<text x="205" y="663" class="body">JSON · 鸿蒙端</text>
+<text x="205" y="688" class="note">私有文件</text>
 <path d="M205 605V486" class="realize"/><text x="236" y="581" class="note">实现</text>
 <path d="M390 93H35V655H90" class="line"/>
 <text x="22" y="416" class="note" transform="rotate(-90 22 416)">宿主保存与恢复</text>

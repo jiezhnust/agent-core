@@ -1,7 +1,7 @@
 # HarmonyOS host
 
 ArkTS → asynchronous N-API C++ worker → Rust `agent-core` → HTTPS cloud model.
-The UI sends text into one in-memory core session per agent. Both desktop and HarmonyOS use `agent-model-http` for HTTP and SSE; it reuses
+The UI sends text into one core session per agent, restored from private JSON storage. Both desktop and HarmonyOS use `agent-model-http` for HTTP and SSE; it reuses
 `agent-openai-adapter` to build requests and parse model events.
 It discovers the model capacity once and applies the core token budget.
 Text streams into the UI while it is generated. The host provides the read-only
@@ -65,7 +65,7 @@ not an encrypted production secret manager; uninstalling the app removes it.
 
 Tap **Send**. Follow-up messages use the same session until the app process exits.
 Requests run on a native worker; the UI disables Send while a request is running.
-There is no automatic retry, persistence, or background execution.
+There is no automatic retry or background execution.
 
 ## Streaming boundary
 
@@ -90,13 +90,35 @@ On 2026-12-25, the signed debug HAP was installed on Pura 70 and tested through 
 and instructions. The Harmony Rust host bundles them with `include_str!`; core
 has no dependency on definitions. Rebuild the app after editing a definition.
 The header selector switches between the general assistant and 阳明先生.
-Each agent owns one ongoing in-memory session and its own visible history.
+Each agent owns one ongoing session and its own visible history.
 Switching back resumes it; switching is disabled during a response. Draft text is
 cleared when switching. Definitions are shared data, not duplicated personas.
 The Yangming mentor uses no reference library yet and must not invent quotations.
-No chat history survives app process termination; persistence remains future work.
+Completed checkpoints survive app process termination; both model context and visible user/assistant history are restored.
 The desktop host does not yet load these definitions.
 
 Verified on Pura 70 with live GLM-5.4: the mentor received marker `YM7319`; after switching, the general assistant reported `NONE`; switching back restored the mentor history and it returned `YM7319`. The signed debug build and all 51 workspace tests passed. Screenshot: `build-logs/phone-agent-switch.png`.
 
 The Yangming header and empty conversation view use the user-supplied portrait in `agents/yangming/avatar.jpg`. `build.ps1` copies it into generated app media; circular clipping is applied by ArkUI without editing the source image.
+
+## Phone session storage
+
+`bridge/src/session_store.rs` implements core's `SessionStore`. Each agent uses
+`filesDir/sessions/<agent-id>.json`, separate from shared definitions and model
+credentials. The versioned JSON preserves all message variants, including tool
+call IDs and success/error results. Files are private app data, not encrypted by
+this implementation. A temporary file is flushed and replaces the previous file
+by rename; interrupted temporary files are ignored on load.
+
+The Rust host injects this store into `SessionManager`, restores using the agent
+ID, resets usage and applies the current model budget. Missing files create new
+sessions; invalid files report errors instead of silently starting over. ArkTS
+loads user/assistant messages through `loadHistory` when opening each agent.
+The original system prompt is retained with its historical session.
+
+Checkpoints are after the user message and when a run returns, including failure
+or cancellation. They are not yet taken between individual tool calls. A crash
+mid-run may lose that run's progress; unfinished streamed text is not restored as
+a complete assistant reply. This does not promise exactly-once tool execution.
+
+Persistence verified on Pura 70 with live GLM-5.4: saved `GENERAL4826` for the general assistant and `MENTOR9371` for the mentor, force-stopped and relaunched the app, confirmed both visible histories restored, and each agent recalled only its own marker. Downloaded JSON records contained no marker from the other agent. All 62 workspace tests passed; signed debug build/install succeeded.

@@ -3,6 +3,7 @@ use agent_core::{context::ContextBudget, Message, Model, ModelReply, ModelRespon
 use std::ffi::{c_char, c_void, CString};
 mod cloud;
 mod agents;
+mod session_store;
 mod tools;
 
 /// The caller owns this one-shot handle until its worker and callbacks finish.
@@ -86,6 +87,19 @@ pub unsafe extern "C" fn agent_chat_agent_stream_cancellable(
 #[no_mangle]
 pub extern "C" fn agent_list() -> *mut c_char {
     CString::new(agents::list().unwrap_or_else(|_| "[]".into())).expect("JSON escapes NUL").into_raw()
+}
+
+/// # Safety
+/// Both inputs must be valid NUL-terminated UTF-8 strings.
+#[no_mangle]
+pub unsafe extern "C" fn agent_history(path: *const c_char, agent: *const c_char) -> *mut c_char {
+    let result = (|| {
+        if path.is_null() || agent.is_null() { return Err("Null input".to_owned()); }
+        let path = std::ffi::CStr::from_ptr(path).to_str().map_err(|_| "Invalid path")?;
+        let agent = std::ffi::CStr::from_ptr(agent).to_str().map_err(|_| "Invalid agent")?;
+        session_store::history(path, agent)
+    })();
+    CString::new(result.unwrap_or_else(|error| serde_json::json!({"ok":false,"error":error}).to_string())).expect("JSON escapes NUL").into_raw()
 }
 
 struct TestModel;

@@ -4,6 +4,7 @@
 #include <atomic>
 extern "C" char* agent_check_core();
 extern "C" char* agent_list();
+extern "C" char* agent_history(const char* path, const char* agent);
 extern "C" void agent_string_free(char* text);
 using TextCallback = void (*)(const unsigned char*, size_t, void*);
 extern "C" char* agent_chat_agent_stream_cancellable(const char* path, const char* input, const char* agent, TextCallback callback, void* context, const void* cancel);
@@ -169,14 +170,30 @@ static napi_value ListAgents(napi_env env, napi_callback_info) {
     if (status != napi_ok) { napi_throw_error(env, nullptr, "Cannot list agents"); return nullptr; }
     return value;
 }
+static napi_value LoadHistory(napi_env env, napi_callback_info info) {
+    size_t count = 2;
+    napi_value args[2];
+    std::string path, agent;
+    if (napi_get_cb_info(env, info, &count, args, nullptr, nullptr) != napi_ok || count != 2 ||
+        !ReadString(env, args[0], path) || !ReadString(env, args[1], agent)) {
+        napi_throw_type_error(env, nullptr, "loadHistory requires config path and agent ID"); return nullptr;
+    }
+    char* text = agent_history(path.c_str(), agent.c_str());
+    napi_value value;
+    napi_status status = napi_create_string_utf8(env, text, NAPI_AUTO_LENGTH, &value);
+    agent_string_free(text);
+    if (status != napi_ok) { napi_throw_error(env, nullptr, "Cannot load history"); return nullptr; }
+    return value;
+}
 static napi_value Init(napi_env env, napi_value exports) {
     napi_property_descriptor methods[] = {
+        {"loadHistory", nullptr, LoadHistory, nullptr, nullptr, nullptr, napi_default, nullptr},
         {"listAgents", nullptr, ListAgents, nullptr, nullptr, nullptr, napi_default, nullptr},
         {"checkCore", nullptr, CheckCore, nullptr, nullptr, nullptr, napi_default, nullptr},
         {"chat", nullptr, Chat, nullptr, nullptr, nullptr, napi_default, nullptr},
         {"cancelChat", nullptr, CancelChat, nullptr, nullptr, nullptr, napi_default, nullptr}
     };
-    napi_define_properties(env, exports, 4, methods);
+    napi_define_properties(env, exports, 5, methods);
     return exports;
 }
 static napi_module module = {1, 0, nullptr, Init, "agent_bridge", nullptr, {0}};

@@ -1,9 +1,11 @@
-import { chat, cancelChat, listAgents } from 'libagent_bridge.so';
+import { chat, cancelChat, listAgents, loadHistory } from 'libagent_bridge.so';
 import { common } from '@kit.AbilityKit';
 import { KeyboardAvoidMode } from '@kit.ArkUI';
 import { ReplyMarkdown } from '../components/ReplyMarkdown';
 
 interface ChatResult { ok: boolean; cancelled?: boolean; answer?: string; error?: string; }
+interface StoredMessage { user: boolean; text: string; }
+interface HistoryResult { ok: boolean; messages?: StoredMessage[]; error?: string; }
 interface AgentChoice { id: string; name: string; }
 
 @Observed
@@ -64,6 +66,7 @@ struct MessageBubble {
 @Entry
 @Component
 struct Index {
+  @State historyError: string = '';
   @State agentIndex: number = 0;
   @State agents: AgentChoice[] = [];
   private conversations: Map<string, ChatMessage[]> = new Map<string, ChatMessage[]>();
@@ -81,6 +84,24 @@ struct Index {
   aboutToAppear(): void {
     this.getUIContext().setKeyboardAvoidMode(KeyboardAvoidMode.RESIZE);
     this.agents = JSON.parse(listAgents()) as AgentChoice[];
+    this.restoreHistory();
+  }
+
+  private restoreHistory(): void {
+    this.historyError = '';
+    const id = this.agents[this.agentIndex]?.id;
+    if (!id) { return; }
+    const cached = this.conversations.get(id);
+    if (cached) { this.messages = cached; return; }
+    try {
+      const context = this.getUIContext().getHostContext() as common.UIAbilityContext;
+      const result = JSON.parse(loadHistory(`${context.filesDir}/model.local.json`, id)) as HistoryResult;
+      if (!result.ok) { this.historyError = result.error ?? '历史记录读取失败'; this.messages = []; return; }
+      this.messages = (result.messages ?? []).map((item: StoredMessage): ChatMessage =>
+        new ChatMessage(++this.nextId, item.user, item.text));
+      this.conversations.set(id, this.messages);
+    } catch (_) { this.messages = []; this.historyError = '历史记录读取失败'; }
+    this.scrollToLatest();
   }
 
   private scrollToLatest(): void {
@@ -106,9 +127,9 @@ struct Index {
   private switchAgent(index: number): void {
     if (this.busy || index === this.agentIndex || index < 0 || index >= this.agents.length) { return; }
     this.getUIContext().getFocusController().clearFocus();
-    this.conversations.set(this.agents[this.agentIndex].id, this.messages);
+    if (!this.historyError) { this.conversations.set(this.agents[this.agentIndex].id, this.messages); }
     this.agentIndex = index;
-    this.messages = this.conversations.get(this.agents[index].id) ?? [];
+    this.restoreHistory();
     this.input = '';
     this.followBottom = true;
     this.scrollToLatest();
@@ -122,7 +143,7 @@ struct Index {
 
   async send(): Promise<void> {
     const input = this.input.trim();
-    if (this.busy || input.length === 0) { return; }
+    if (this.busy || this.historyError.length > 0 || input.length === 0) { return; }
     this.getUIContext().getFocusController().clearFocus();
     this.busy = true;
     this.stopRequested = false;
@@ -172,6 +193,9 @@ struct Index {
           .fontSize(12).fontColor('#AAAAAA')
       }.height(56).padding({ left: 24, right: 24 }).width('100%')
 
+      if (this.historyError.length > 0) {
+        Text(`历史记录未能恢复：${this.historyError}`).fontSize(14).fontColor('#A64B3D').padding(16)
+      }
       if (this.messages.length === 0) {
         Column({ space: 20 }) {
           if (this.agents[this.agentIndex]?.id === 'yangming') {
