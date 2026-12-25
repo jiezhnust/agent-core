@@ -19,6 +19,15 @@ updating. Tables use a small native `MarkdownTable` with explicit column widths;
 wide tables and code blocks scroll horizontally. Long-press text to copy.
 The original Markdown stored in the session is unchanged.
 
+While a reply is running, the send button becomes Stop. A per-request native
+handle signals core's `CancellationToken`; the shared HTTP integration drops
+the active async request/response even if no SSE bytes are arriving. The core
+API remains synchronous. Partial text stays visible with an “已停止” label, but
+is not committed as a completed assistant message in session history. A fresh
+request gets a new token. Tools already executing cannot yet be interrupted;
+their completed result is retained before cancellation stops the next turn.
+Server-side generation and billing cancellation remain provider-dependent.
+
 ## Build on this Windows workstation
 
 Install the Rust target once:
@@ -56,7 +65,7 @@ not an encrypted production secret manager; uninstalling the app removes it.
 
 Tap **Send**. Follow-up messages use the same session until the app process exits.
 Requests run on a native worker; the UI disables Send while a request is running.
-There is no automatic retry, persistence, cancellation, or background execution.
+There is no automatic retry, persistence, or background execution.
 
 ## Streaming boundary
 

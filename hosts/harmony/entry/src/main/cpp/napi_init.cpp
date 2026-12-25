@@ -5,9 +5,14 @@
 extern "C" char* agent_check_core();
 extern "C" void agent_string_free(char* text);
 using TextCallback = void (*)(const unsigned char*, size_t, void*);
-extern "C" char* agent_chat_stream(const char* path, const char* input, TextCallback callback, void* context);
+extern "C" char* agent_chat_stream_cancellable(const char* path, const char* input, TextCallback callback, void* context, const void* cancel);
+extern "C" void* agent_cancel_new();
+extern "C" void agent_cancel(const void* handle);
+extern "C" void agent_cancel_free(void* handle);
 
 struct ChatWork {
+    void* cancel = agent_cancel_new();
+    ~ChatWork() { agent_cancel_free(cancel); }
     napi_async_work work = nullptr;
     napi_deferred deferred = nullptr;
     napi_threadsafe_function onText = nullptr;
@@ -16,6 +21,17 @@ struct ChatWork {
     std::string input;
     std::string result;
 };
+
+// Accessed only on the ArkTS thread; the worker owns a live handle until its
+// TSFN finalizer drains all callbacks. Never lock the session to cancel it.
+static ChatWork* activeChat = nullptr;
+
+static napi_value CancelChat(napi_env env, napi_callback_info) {
+    if (activeChat) { agent_cancel(activeChat->cancel); }
+    napi_value result;
+    napi_get_undefined(env, &result);
+    return result;
+}
 
 // Runs on the ArkTS thread. Queue data owns its UTF-8 bytes, never a Rust borrow.
 static void DeliverText(napi_env env, napi_value callback, void* context, void* data) {
@@ -63,7 +79,7 @@ static bool ReadString(napi_env env, napi_value value, std::string& output) {
 
 static void ExecuteChat(napi_env, void* data) {
     auto* job = static_cast<ChatWork*>(data);
-    char* result = agent_chat_stream(job->path.c_str(), job->input.c_str(), QueueText, job);
+    char* result = agent_chat_stream_cancellable(job->path.c_str(), job->input.c_str(), QueueText, job, job->cancel);
     job->result = result;
     agent_string_free(result);
 }
@@ -72,6 +88,7 @@ static void ExecuteChat(napi_env, void* data) {
 // finish ahead of the final UI delta. This finalizer owns ChatWork's lifetime.
 static void FinalizeChat(napi_env env, void* data, void*) {
     std::unique_ptr<ChatWork> job(static_cast<ChatWork*>(data));
+    if (activeChat == job.get()) { activeChat = nullptr; }
     if (!env) { return; }
     napi_value value = nullptr;
     if (!job->deliveryFailed) {
@@ -93,6 +110,10 @@ static void CompleteChat(napi_env env, napi_status status, void* data) {
 }
 
 static napi_value Chat(napi_env env, napi_callback_info info) {
+    if (activeChat) {
+        napi_throw_error(env, nullptr, "A chat request is already running");
+        return nullptr;
+    }
     size_t count = 3;
     napi_value args[3];
     auto job = std::make_unique<ChatWork>();
@@ -114,6 +135,7 @@ static napi_value Chat(napi_env env, napi_callback_info info) {
         napi_reject_deferred(env, job->deferred, error);
         return promise;
     }
+    activeChat = job.get();
     if (napi_create_async_work(env, nullptr, name, ExecuteChat, CompleteChat, job.get(), &job->work) != napi_ok ||
         napi_queue_async_work(env, job->work) != napi_ok) {
         job->result = "{\"ok\":false,\"error\":\"Cannot queue native worker\"}";
@@ -140,9 +162,10 @@ static napi_value CheckCore(napi_env env, napi_callback_info) {
 static napi_value Init(napi_env env, napi_value exports) {
     napi_property_descriptor methods[] = {
         {"checkCore", nullptr, CheckCore, nullptr, nullptr, nullptr, napi_default, nullptr},
-        {"chat", nullptr, Chat, nullptr, nullptr, nullptr, napi_default, nullptr}
+        {"chat", nullptr, Chat, nullptr, nullptr, nullptr, napi_default, nullptr},
+        {"cancelChat", nullptr, CancelChat, nullptr, nullptr, nullptr, napi_default, nullptr}
     };
-    napi_define_properties(env, exports, 2, methods);
+    napi_define_properties(env, exports, 3, methods);
     return exports;
 }
 static napi_module module = {1, 0, nullptr, Init, "agent_bridge", nullptr, {0}};

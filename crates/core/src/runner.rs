@@ -35,30 +35,40 @@ pub fn run_with_context(
     budget: &context::ContextBudget,
     mut on_usage: impl FnMut(u64, Option<crate::TokenUsage>),
 ) -> Result<(), String> {
-    run_loop(session, model, tools, max_turns, budget, &mut on_usage, None)
+    run_loop(session, model, tools, max_turns, budget, &mut on_usage, None, &crate::CancellationToken::default())
 }
 
 pub fn run_stream(
     session: &mut Session, model: &mut impl Model, tools: &[Tool], max_turns: usize,
     budget: &context::ContextBudget, mut on_text: impl FnMut(&str),
 ) -> Result<(), String> {
-    run_loop(session, model, tools, max_turns, budget, &mut |_, _| {}, Some(&mut on_text))
+    run_stream_cancellable(session, model, tools, max_turns, budget, &crate::CancellationToken::default(), &mut on_text)
+}
+
+pub fn run_stream_cancellable(
+    session: &mut Session, model: &mut impl Model, tools: &[Tool], max_turns: usize,
+    budget: &context::ContextBudget, cancel: &crate::CancellationToken, mut on_text: impl FnMut(&str),
+) -> Result<(), String> {
+    run_loop(session, model, tools, max_turns, budget, &mut |_, _| {}, Some(&mut on_text), cancel)
 }
 
 fn run_loop(
     session: &mut Session, model: &mut impl Model, tools: &[Tool], max_turns: usize,
     budget: &context::ContextBudget, on_usage: &mut dyn FnMut(u64, Option<crate::TokenUsage>),
     mut on_text: Option<&mut dyn FnMut(&str)>,
+    cancel: &crate::CancellationToken,
 ) -> Result<(), String> {
     let Session { messages, usage: context } = session;
     for _ in 0..max_turns {
+        cancel.check()?;
         let input = context::assemble(messages, tools);
         budget.check(input.messages)?;
         let predicted = context.check_request(model, input.messages, input.tools)?;
         let response = match on_text.as_deref_mut() {
-            Some(callback) => model.stream(input.messages, input.tools, callback)?,
+            Some(callback) => model.stream_cancellable(input.messages, input.tools, cancel, callback)?,
             None => model.reply(input.messages, input.tools)?,
         };
+        cancel.check()?;
         let usage = response.usage;
         match response.reply {
             ModelReply::FinalAnswer(answer) => {
@@ -77,13 +87,17 @@ fn run_loop(
                 context.record(usage, messages.len());
                 on_usage(predicted, usage);
 
-                let result = match tools.iter().find(|tool| tool.name == name) {
-                    Some(tool) => (tool.execute)(&arguments),
-                    None => Err(format!("Unknown tool: {name}")),
+                let result = match cancel.check() {
+                    Err(error) => Err(error),
+                    Ok(()) => match tools.iter().find(|tool| tool.name == name) {
+                        Some(tool) => (tool.execute)(&arguments),
+                        None => Err(format!("Unknown tool: {name}")),
+                    },
                 };
 
                 // 工具失败也交回模型；核心不擅自重复执行动作。
                 messages.push(Message::ToolResult { id, name, result });
+                cancel.check()?;
             }
         }
     }

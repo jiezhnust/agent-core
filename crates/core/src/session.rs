@@ -63,6 +63,17 @@ impl SessionManager {
         self.sessions.get(&id)
     }
 
+    pub fn run_stream_cancellable(
+        &mut self, id: SessionId, input: &str, model: &mut impl crate::Model,
+        tools: &[crate::Tool], max_turns: usize, budget: &crate::context::ContextBudget,
+        cancel: &crate::CancellationToken, on_text: impl FnMut(&str),
+    ) -> Result<(), String> {
+        cancel.check()?;
+        let session = self.sessions.get_mut(&id).ok_or("Session not found")?;
+        session.messages.push(Message::User(input.into()));
+        crate::run_stream_cancellable(session, model, tools, max_turns, budget, cancel, on_text)
+    }
+
     /// 追加本次输入并复用底层循环。失败时也保留已产生的消息与用量。
     /// 同一会话须使用相同模型与工具；当前不自动检测配置变更。
     pub fn run(

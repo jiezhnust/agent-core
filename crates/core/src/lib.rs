@@ -2,6 +2,8 @@
 //! 不包含网络、设备或业务实现。
 
 pub mod context;
+pub mod cancellation;
+pub use cancellation::{CancellationToken, CANCELLED};
 
 pub mod message;
 pub mod model;
@@ -10,7 +12,7 @@ pub mod tool;
 
 pub use message::Message;
 pub use model::{Model, ModelReply, ModelResponse, TokenUsage, ModelLimits};
-pub use runner::{run, run_stream, run_with_usage, run_with_context};
+pub use runner::{run, run_stream, run_stream_cancellable, run_with_usage, run_with_context};
 pub use tool::Tool;
 
 pub mod session;

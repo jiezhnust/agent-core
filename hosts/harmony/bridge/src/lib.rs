@@ -4,6 +4,26 @@ use std::ffi::{c_char, c_void, CString};
 mod cloud;
 mod tools;
 
+/// The caller owns this one-shot handle until its worker and callbacks finish.
+#[no_mangle]
+pub extern "C" fn agent_cancel_new() -> *mut agent_core::CancellationToken {
+    Box::into_raw(Box::new(agent_core::CancellationToken::default()))
+}
+
+/// # Safety
+/// Handle must be null or live; it may be signalled from another thread.
+#[no_mangle]
+pub unsafe extern "C" fn agent_cancel(handle: *const agent_core::CancellationToken) {
+    if let Some(cancel) = handle.as_ref() { cancel.cancel(); }
+}
+
+/// # Safety
+/// Free a live handle once, after all uses (including worker reads) finish.
+#[no_mangle]
+pub unsafe extern "C" fn agent_cancel_free(handle: *mut agent_core::CancellationToken) {
+    if !handle.is_null() { drop(Box::from_raw(handle)); }
+}
+
 /// # Safety
 /// Both inputs must be valid NUL-terminated UTF-8 strings for this call.
 /// Returns owned JSON; release with agent_string_free.
@@ -23,12 +43,25 @@ pub unsafe extern "C" fn agent_chat_stream(
     path: *const c_char, input: *const c_char,
     on_text: Option<extern "C" fn(*const u8, usize, *mut c_void)>, context: *mut c_void,
 ) -> *mut c_char {
+    agent_chat_stream_cancellable(path, input, on_text, context, std::ptr::null())
+}
+
+/// # Safety
+/// Same requirements as agent_chat_stream; cancel is null or a live handle
+/// returned by agent_cancel_new, kept alive until this call returns.
+#[no_mangle]
+pub unsafe extern "C" fn agent_chat_stream_cancellable(
+    path: *const c_char, input: *const c_char,
+    on_text: Option<extern "C" fn(*const u8, usize, *mut c_void)>, context: *mut c_void,
+    cancel: *const agent_core::CancellationToken,
+) -> *mut c_char {
     let result = std::panic::catch_unwind(|| {
         if path.is_null() || input.is_null() { return "{\"ok\":false,\"error\":\"Null input\"}".into(); }
         let path = std::ffi::CStr::from_ptr(path).to_str();
         let input = std::ffi::CStr::from_ptr(input).to_str();
         match (path, input) {
-            (Ok(path), Ok(input)) => cloud::send(path, input, &mut |text| {
+            (Ok(path), Ok(input)) => cloud::send(path, input,
+                &cancel.as_ref().cloned().unwrap_or_default(), &mut |text| {
                 if let Some(callback) = on_text { callback(text.as_ptr(), text.len(), context); }
             }),
             _ => "{\"ok\":false,\"error\":\"Invalid UTF-8\"}".into(),

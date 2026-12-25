@@ -9,6 +9,25 @@ pub enum ModelReply {
 
 /// 真实模型适配或测试模型都实现这个接口。
 pub trait Model {
+    /// Integrations must override this to interrupt active I/O. The fallback
+    /// only checks cancellation before and after the existing blocking call.
+    fn stream_cancellable(&mut self, messages: &[Message], tools: &[Tool], cancel: &crate::CancellationToken,
+        on_text: &mut dyn FnMut(&str)) -> Result<ModelResponse, String> {
+        cancel.check()?;
+        let response = self.stream(messages, tools, &mut |text| {
+            if !cancel.is_cancelled() { on_text(text); }
+        })?;
+        cancel.check()?;
+        Ok(response)
+    }
+
+    fn limits_cancellable(&self, cancel: &crate::CancellationToken) -> Result<ModelLimits, String> {
+        cancel.check()?;
+        let limits = self.limits()?;
+        cancel.check()?;
+        Ok(limits)
+    }
+
     /// 同步流式入口；默认退化为一次完整文本回调。
     fn stream(&mut self, messages: &[Message], tools: &[Tool], on_text: &mut dyn FnMut(&str)) -> Result<ModelResponse, String> {
         let response = self.reply(messages, tools)?;

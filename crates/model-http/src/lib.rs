@@ -1,46 +1,106 @@
-//! Shared blocking HTTP/SSE model transport for desktop and native hosts.
-use agent_core::{Message, Model, ModelResponse, Tool};
+//! Shared HTTP/SSE integration. Synchronous core API, cancellable async I/O.
+use agent_core::{CancellationToken, Message, Model, ModelResponse, Tool};
 use agent_openai_adapter as openai;
-use reqwest::blocking::Client;
+use reqwest::Client;
 use std::time::Duration;
+use futures::StreamExt;
+#[cfg(test)]
+mod cancellation_tests;
 
 pub struct HttpModel {
     client: Client,
+    runtime: tokio::runtime::Runtime,
     url: String,
     api_key: String,
     model: String,
     output_tokens: u64,
 }
 
+// Core stays independent of async runtimes. Polling the atomic signal also
+// works when no network bytes arrive, including DNS, headers and metadata.
+async fn cancelled(cancel: &CancellationToken) {
+    while !cancel.is_cancelled() { tokio::time::sleep(Duration::from_millis(20)).await; }
+}
+
+impl HttpModel {
+    fn wait<T>(&self, cancel: &CancellationToken,
+        operation: impl std::future::Future<Output = Result<T, String>>) -> Result<T, String> {
+        cancel.check()?;
+        self.runtime.block_on(async {
+            tokio::select! {
+                biased;
+                _ = cancelled(cancel) => Err(agent_core::CANCELLED.into()),
+                result = operation => { cancel.check()?; result }
+            }
+        })
+    }
+
+    pub fn new(url: String, api_key: String, model: String) -> Result<Self, String> {
+        Ok(Self {
+            client: Client::builder().timeout(Duration::from_secs(120))
+                .redirect(reqwest::redirect::Policy::none()).build()
+                .map_err(|_| "Failed to create HTTP client")?,
+            // Keep the I/O driver alive after returning so stream resets and
+            // connection cleanup are flushed even before the next request.
+            runtime: tokio::runtime::Builder::new_multi_thread().worker_threads(1).enable_all().build()
+                .map_err(|_| "Failed to create HTTP runtime")?,
+            url, api_key, model, output_tokens: 4096,
+        })
+    }
+
+    pub fn set_output_tokens(&mut self, tokens: u64) { self.output_tokens = tokens; }
+}
+
 impl Model for HttpModel {
     fn stream(&mut self, messages: &[Message], tools: &[Tool], on_text: &mut dyn FnMut(&str)) -> Result<ModelResponse, String> {
-        let mut body: serde_json::Value = serde_json::from_str(&openai::build_request_with_tools(&self.model, messages, tools)?).map_err(|_| "Invalid request JSON")?;
+        self.stream_cancellable(messages, tools, &CancellationToken::default(), on_text)
+    }
+
+    fn stream_cancellable(&mut self, messages: &[Message], tools: &[Tool], cancel: &CancellationToken,
+        on_text: &mut dyn FnMut(&str)) -> Result<ModelResponse, String> {
+        cancel.check()?;
+        let mut body: serde_json::Value = serde_json::from_str(&openai::build_request_with_tools(&self.model, messages, tools)?)
+            .map_err(|_| "Invalid request JSON")?;
         body["stream"] = true.into();
         body["stream_options"] = serde_json::json!({"include_usage":true});
         body["max_tokens"] = self.output_tokens.into();
-        let response = self.client.post(&self.url).bearer_auth(&self.api_key)
-            .header("Content-Type", "application/json").body(body.to_string()).send()
-            .map_err(|_| "Model streaming HTTP request failed")?;
-        if !response.status().is_success() { return Err(format!("Model HTTP status: {}", response.status())); }
-        if !response.headers().get("content-type").and_then(|v| v.to_str().ok())
-            .is_some_and(|v| v.split(';').next().unwrap_or("").trim().eq_ignore_ascii_case("text/event-stream")) {
-            return Err("Expected text/event-stream response".into());
-        }
-        read_sse(response, on_text)
+        self.wait(cancel, async {
+            let response = self.client.post(&self.url).bearer_auth(&self.api_key)
+                .header("Content-Type", "application/json").body(body.to_string()).send().await
+                .map_err(|_| "Model streaming HTTP request failed")?;
+            if !response.status().is_success() { return Err(format!("Model HTTP status: {}", response.status())); }
+            if !response.headers().get("content-type").and_then(|v| v.to_str().ok())
+                .is_some_and(|v| v.split(';').next().unwrap_or("").trim().eq_ignore_ascii_case("text/event-stream")) {
+                return Err("Expected text/event-stream response".into());
+            }
+            use eventsource_stream::Eventsource;
+            let mut events = response.bytes_stream().eventsource();
+            let mut parser = openai::streaming::ResponseStream::default();
+            while let Some(event) = events.next().await {
+                cancel.check()?;
+                let event = event.map_err(|_| "Failed to read SSE event")?;
+                if parser.push(&event.data, on_text)? { break; }
+            }
+            cancel.check()?;
+            parser.finish()
+        })
     }
 
     fn limits(&self) -> Result<agent_core::ModelLimits, String> {
-        let base = self.url.strip_suffix("/chat/completions")
-            .ok_or("MODEL_API_URL must end with /chat/completions for metadata discovery")?;
-        let response = self.client.get(format!("{base}/models"))
-            .bearer_auth(&self.api_key).send().map_err(|_| "Model metadata request failed")?;
-        if !response.status().is_success() {
-            return Err(format!("Model metadata HTTP status: {}", response.status()));
-        }
-        let body = response.text().map_err(|_| "Failed to read model metadata")?;
-        openai::parse_model_limits(&body, &self.model)
+        self.limits_cancellable(&CancellationToken::default())
     }
 
+    fn limits_cancellable(&self, cancel: &CancellationToken) -> Result<agent_core::ModelLimits, String> {
+        let base = self.url.strip_suffix("/chat/completions")
+            .ok_or("MODEL_API_URL must end with /chat/completions for metadata discovery")?;
+        self.wait(cancel, async {
+            let response = self.client.get(format!("{base}/models"))
+                .bearer_auth(&self.api_key).send().await.map_err(|_| "Model metadata request failed")?;
+            if !response.status().is_success() { return Err(format!("Model metadata HTTP status: {}", response.status())); }
+            let body = response.text().await.map_err(|_| "Failed to read model metadata")?;
+            openai::parse_model_limits(&body, &self.model)
+        })
+    }
 
     fn estimate_prompt(&self, messages: &[Message], tools: &[Tool]) -> Result<Option<u64>, String> {
         openai::estimate_prompt(messages, tools).map(Some)
@@ -50,38 +110,19 @@ impl Model for HttpModel {
         let body = openai::build_request_with_tools(&self.model, messages, tools)?;
         let mut body: serde_json::Value = serde_json::from_str(&body).map_err(|_| "Invalid request JSON")?;
         body["max_tokens"] = self.output_tokens.into();
-        let body = body.to_string();
-        let response = self.client.post(&self.url)
-            .bearer_auth(&self.api_key)
-            .header("Content-Type", "application/json")
-            .body(body)
-            .send()
-            .map_err(|_| "Model HTTP request failed or timed out".to_owned())?;
-        if !response.status().is_success() {
-            // 不输出响应体或请求头，避免服务端回显凭据。
-            return Err(format!("Model HTTP status: {}", response.status()));
-        }
-        let body = response.text().map_err(|_| "Failed to read model response".to_owned())?;
-        openai::parse_response(&body)
-    }
-}
-
-impl HttpModel {
-    pub fn new(url: String, api_key: String, model: String) -> Result<Self, String> {
-        Ok(Self {
-            client: Client::builder()
-                .timeout(Duration::from_secs(120))
-                .redirect(reqwest::redirect::Policy::none())
-                .build().map_err(|_| "Failed to create HTTP client".to_owned())?,
-            url, api_key, model, output_tokens: 4096,
+        self.wait(&CancellationToken::default(), async {
+            let response = self.client.post(&self.url).bearer_auth(&self.api_key)
+                .header("Content-Type", "application/json").body(body.to_string()).send().await
+                .map_err(|_| "Model HTTP request failed or timed out")?;
+            if !response.status().is_success() { return Err(format!("Model HTTP status: {}", response.status())); }
+            let body = response.text().await.map_err(|_| "Failed to read model response")?;
+            openai::parse_response(&body)
         })
     }
-
-    pub fn set_output_tokens(&mut self, tokens: u64) { self.output_tokens = tokens; }
 }
 
-
 /// Decode bytes independently from HTTP; model-specific events stay in the adapter.
+#[cfg(test)]
 fn read_sse(mut reader: impl std::io::Read, on_text: &mut dyn FnMut(&str)) -> Result<ModelResponse, String> {
     use eventsource_stream::Eventsource;
     use futures::StreamExt;

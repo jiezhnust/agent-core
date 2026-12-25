@@ -73,8 +73,13 @@ pub struct ModelBudget {
 
 impl ModelBudget {
     pub fn new(model: &impl crate::Model, requested_output: u64, margin_percent: u8) -> Result<Self, String> {
+        Self::new_cancellable(model, requested_output, margin_percent, &crate::CancellationToken::default())
+    }
+
+    pub fn new_cancellable(model: &impl crate::Model, requested_output: u64, margin_percent: u8,
+        cancel: &crate::CancellationToken) -> Result<Self, String> {
         if margin_percent >= 100 { return Err("Invalid margin percentage".into()); }
-        let limits = model.limits()?;
+        let limits = model.limits_cancellable(cancel)?;
         let output_tokens = requested_output.min(limits.max_output_tokens);
         let margin = (u128::from(limits.context_window) * u128::from(margin_percent) / 100) as u64;
         let input_limit = limits.input_budget(output_tokens, margin)?;

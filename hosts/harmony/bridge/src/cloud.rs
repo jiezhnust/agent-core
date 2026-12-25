@@ -1,5 +1,5 @@
 //! HarmonyOS configuration and session ownership; HTTP/SSE transport is shared.
-use agent_core::{context::{ContextBudget, ModelBudget}, Message, SessionId, SessionManager};
+use agent_core::{context::{ContextBudget, ModelBudget}, CancellationToken, Message, SessionId, SessionManager};
 use agent_model_http::HttpModel;
 use serde_json::{json, Value};
 use std::sync::{Mutex, OnceLock};
@@ -23,18 +23,19 @@ struct Chat {
 }
 
 impl Chat {
-    fn new(path: &str) -> Result<Self, String> {
+    fn new(path: &str, cancel: &CancellationToken) -> Result<Self, String> {
         let mut model = model_from_file(path)?;
-        let budget = ModelBudget::new(&model, 4096, 10)?;
+        let budget = ModelBudget::new_cancellable(&model, 4096, 10, cancel)?;
         model.set_output_tokens(budget.output_tokens);
         let mut sessions = SessionManager::default();
         let id = sessions.create_session("你是一个简洁的中文助手。查询当前时间时调用 get_current_time，不要猜测。用户未指定时区时使用 +08:00，并在回答中注明时区。", Some(budget.input_limit))?;
         Ok(Self { model, sessions, id })
     }
 
-    fn send(&mut self, input: &str, on_text: &mut dyn FnMut(&str)) -> Result<String, String> {
+    fn send(&mut self, input: &str, cancel: &CancellationToken, on_text: &mut dyn FnMut(&str)) -> Result<String, String> {
         let tools = [crate::tools::get_current_time()];
-        self.sessions.run_stream(self.id, input, &mut self.model, &tools, 4, &ContextBudget { max_chars: usize::MAX }, on_text)?;
+        self.sessions.run_stream_cancellable(self.id, input, &mut self.model, &tools, 4,
+            &ContextBudget { max_chars: usize::MAX }, cancel, on_text)?;
         match self.sessions.get_session(self.id).and_then(|s| s.messages.last()) {
             Some(Message::Assistant(text)) => Ok(text.clone()),
             _ => Err("No assistant reply".into()),
@@ -42,16 +43,17 @@ impl Chat {
     }
 }
 
-pub fn send(path: &str, input: &str, on_text: &mut dyn FnMut(&str)) -> String {
+pub fn send(path: &str, input: &str, cancel: &CancellationToken, on_text: &mut dyn FnMut(&str)) -> String {
     static CHAT: OnceLock<Mutex<Option<Chat>>> = OnceLock::new();
     let result = (|| {
+        cancel.check()?;
         if input.trim().is_empty() { return Err("Message is empty".to_owned()); }
         let mut guard = CHAT.get_or_init(|| Mutex::new(None)).lock().map_err(|_| "Session lock failed")?;
-        if guard.is_none() { *guard = Some(Chat::new(path)?); }
-        guard.as_mut().ok_or("Session not initialized")?.send(input, on_text)
+        if guard.is_none() { *guard = Some(Chat::new(path, cancel)?); }
+        guard.as_mut().ok_or("Session not initialized")?.send(input, cancel, on_text)
     })();
     match result {
         Ok(answer) => json!({"ok":true,"answer":answer}).to_string(),
-        Err(error) => json!({"ok":false,"error":error}).to_string(),
+        Err(error) => json!({"ok":false,"cancelled": error == agent_core::CANCELLED,"error":error}).to_string(),
     }
 }

@@ -93,7 +93,7 @@ run(&mut session, &mut model, &tools, 4, &budget)?;
 
 演示使用预设模型响应与虚拟页面，不调用真实模型或手机。目的是先看清消息流；后续由宿主替换模型与工具实现，接入真实场景。
 
-本版使用 Rust 标准库、同步调用和文本参数，支持宿主提供 `Message::System`，没有提示词模板管理、自定义 JSON Schema、取消、上下文压缩或持久化。循环上限不能中断正在执行的模型或工具调用。出错时可从宿主持有的消息列表检查中间轨迹，但这不等于支持安全恢复任务。尚未验证鸿蒙或 ESP32 构建。
+本版使用 Rust 标准库、同步调用和文本参数，支持宿主提供 `Message::System`，没有提示词模板管理、自定义 JSON Schema、上下文压缩或持久化。支持协作式取消流式请求；循环上限本身不能中断正在执行的模型或工具调用。出错时可从宿主持有的消息列表检查中间轨迹，但这不等于支持安全恢复任务。已验证鸿蒙宿主构建与真机运行；ESP32 构建尚未验证。
 
 ## 第二课：最小模型协议转换
 
@@ -230,7 +230,7 @@ ID 仅在所属管理器生命周期内唯一，不能跨管理器混用，也�
 
 `Model::stream(messages, tools, on_text)` 在同步调用期间发送文字增量，最终返回完整 `ModelResponse`。默认实现调用非流式 `reply()` 并回调一次；共享 `HttpModel` 覆盖为真实 SSE，桌面与鸿蒙均复用。`run_stream` 和 `SessionManager::run_stream` 将回调传给模型并转交宿主，完成后才记录完整回复与实际用量。断流时显示过的文字不可撤回，但不会作为完整助手回复写入历史。
 
-共享模型接入使用不绑定 HTTP 的 `eventsource-stream` 解析 SSE 字节事件；OpenAI 适配层的 `streaming::ResponseStream` 只解析事件 data 中的模型 JSON。请求启用 `stream` 和 `stream_options.include_usage`，只有正常 `stop` 与 `[DONE]` 后才提交回答。错误、截断和不支持的多工具增量明确报错，不自动重试。桌面流式入口可传入工具列表；已有非流式工具闭环保留。SSE 库通过阻塞字节迭代器驱动，使用 futures 的执行辅助，不改变 core 同步接口。
+共享模型接入使用不绑定 HTTP 的 `eventsource-stream` 解析 SSE 字节事件；OpenAI 适配层的 `streaming::ResponseStream` 只解析事件 data 中的模型 JSON。请求启用 `stream` 和 `stream_options.include_usage`，只有正常 `stop` 与 `[DONE]` 后才提交回答。错误、截断和不支持的多工具增量明确报错，不自动重试。桌面流式入口可传入工具列表；已有非流式工具闭环保留。共享接入通过 Tokio 异步 I/O 驱动 SSE，保留 core 的同步接口。网络等待可被取消，底层运行时持续驱动连接清理。
 
 Windows `chat.cmd` 现在逐段显示回答；每收到一段都会刷新控制台。仍不支持取消和会话持久化。
 
@@ -239,3 +239,20 @@ Windows `chat.cmd` 现在逐段显示回答；每收到一段都会刷新控制�
 `ResponseStream` 按 index 0 累积调用 ID、函数名和参数字符串；收到 `finish_reason: tool_calls` 及 `[DONE]` 后，复用完整回复解析器验证并返回 `ModelReply::CallTool`。core 使用原有循环执行工具、记录结果并再次流式请求模型。当前参数仍固定为 `{"input":"文本"}`，多个工具调用、缺失 ID、非法参数或中断均报错，不执行残缺调用。`real_model` 演示使用流式工具闭环；交互聊天仍默认不配置工具。
 
 鸿蒙流式展示：Rust `run_stream` → C ABI 字节回调 → N-API 线程安全函数 → ArkTS 文本增量。原生队列有界，Promise 在排队回调处理完成后结束；断流的部分文字标为未完成，core 不提交不完整回复。
+
+### 取消一次运行
+
+core 定义一次性 `CancellationToken`，由宿主持有并克隆给执行端。
+`SessionManager::run_stream_cancellable(..., &cancel, on_text)` 将信号传入循环和
+`Model::stream_cancellable`；宿主可从另一个线程调用 `cancel.cancel()`。
+旧的 `run_stream` 入口继续可用。core 不依赖 Tokio、HTTP 或手机 UI。
+
+循环在模型请求前后和工具执行边界检查信号，以 `CANCELLED` 错误返回。
+中断的部分回答只用于界面展示，不作为完整助手消息提交；已经执行的工具结果和
+配对记录保留。普通同步工具无法被强行打断，也不会自动重试。
+模型接口的默认取消实现只能检查阻塞调用前后；具体接入必须覆盖它才能中断 I/O。
+
+`agent-model-http` 的异步网络操作同时等待取消信号（约 20ms 检查间隔），
+覆盖元数据、响应头和 SSE 正文等待；取消时丢弃活动请求/响应，让 HTTP 库清理连接，
+保留客户端供下一次请求使用。此操作不保证模型服务立即停止生成或停止计费。
+鸿蒙宿主已接入 Stop，Windows 控制台暂未提供停止交互。

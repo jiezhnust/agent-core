@@ -1,15 +1,16 @@
-import { chat } from 'libagent_bridge.so';
+import { chat, cancelChat } from 'libagent_bridge.so';
 import { common } from '@kit.AbilityKit';
 import { KeyboardAvoidMode } from '@kit.ArkUI';
 import { ReplyMarkdown } from '../components/ReplyMarkdown';
 
-interface ChatResult { ok: boolean; answer?: string; error?: string; }
+interface ChatResult { ok: boolean; cancelled?: boolean; answer?: string; error?: string; }
 @Observed
 class ChatMessage {
   id: number;
   user: boolean;
   text: string;
   failed: boolean;
+  stopped: boolean = false;
   constructor(id: number, user: boolean, text: string, failed: boolean = false) {
     this.id = id;
     this.user = user;
@@ -26,7 +27,7 @@ struct MessageBubble {
   build() {
     Row({ space: 8 }) {
       Column({ space: 8 }) {
-        if (this.message.text.length === 0 && this.busy) {
+        if (this.message.text.length === 0 && this.busy && !this.message.stopped) {
           Row({ space: 8 }) {
             LoadingProgress().width(16).height(16).color('#999999')
             Text('正在思考…').fontSize(14).fontColor('#999999')
@@ -41,6 +42,9 @@ struct MessageBubble {
             .onAreaChange((oldArea: Area, newArea: Area) => {
               if (oldArea.height !== newArea.height) { this.onReplyLayout(); }
             })
+        }
+        if (this.message.stopped) {
+          Text('已停止').id(`reply-status-${this.message.id}`).fontSize(12).fontColor('#878B92')
         }
       }
       .alignItems(HorizontalAlign.Start)
@@ -61,6 +65,8 @@ struct Index {
   @State input: string = '';
   @State messages: ChatMessage[] = [];
   @State busy: boolean = false;
+  @State inputFocused: boolean = false;
+  @State stopRequested: boolean = false;
   private nextId: number = 0;
   private scroller: Scroller = new Scroller();
   private followBottom: boolean = true;
@@ -81,13 +87,20 @@ struct Index {
     }, 0);
   }
 
-  private updateReply(id: number, text: string, failed: boolean = false): void {
+  private updateReply(id: number, text: string, failed: boolean = false, stopped: boolean = false): void {
     const message = this.messages.find((item: ChatMessage) => item.id === id);
     if (message) {
       message.text = text;
       message.failed = failed;
+      message.stopped = stopped;
     }
     this.scrollToLatest();
+  }
+
+  private stop(): void {
+    if (!this.busy || this.stopRequested) { return; }
+    this.stopRequested = true;
+    cancelChat();
   }
 
   async send(): Promise<void> {
@@ -95,6 +108,7 @@ struct Index {
     if (this.busy || input.length === 0) { return; }
     this.getUIContext().getFocusController().clearFocus();
     this.busy = true;
+    this.stopRequested = false;
     this.followBottom = true;
     this.input = '';
     const userId = ++this.nextId;
@@ -107,17 +121,20 @@ struct Index {
     try {
       const context = this.getUIContext().getHostContext() as common.UIAbilityContext;
       const result = JSON.parse(await chat(`${context.filesDir}/model.local.json`, input, (text: string) => {
+        if (this.stopRequested) { return; }
         partial += text;
         this.updateReply(replyId, partial);
       })) as ChatResult;
       if (result.ok) {
         this.updateReply(replyId, result.answer ?? '');
+      } else if (result.cancelled) {
+        this.updateReply(replyId, partial, false, true);
       } else {
         this.updateReply(replyId, `${partial.length > 0 ? partial + '\n\n' : ''}回复未完成：${result.error ?? '请稍后重试'}`, true);
       }
     } catch (error) {
       this.updateReply(replyId, `${partial.length > 0 ? partial + '\n\n' : ''}连接出现问题，请稍后重试。`, true);
-    } finally { this.busy = false; }
+    } finally { this.busy = false; this.stopRequested = false; }
   }
 
   build() {
@@ -125,7 +142,7 @@ struct Index {
       Row() {
         Text('对话').fontSize(18).fontWeight(FontWeight.Medium).fontColor('#222222')
         Blank()
-        Text(this.busy ? '正在回复…' : 'GLM-5.4').id('chatStatus')
+        Text(this.stopRequested ? '正在停止…' : this.busy ? '正在回复…' : 'GLM-5.4').id('chatStatus')
           .fontSize(12).fontColor('#AAAAAA')
       }.height(56).padding({ left: 24, right: 24 }).width('100%')
 
@@ -166,24 +183,40 @@ struct Index {
         })
       }
 
-      Column({ space: 8 }) {
-        Row({ space: 12 }) {
+      Column() {
+        Row({ space: 8 }) {
           TextArea({ text: this.input, placeholder: '发消息…' })
             .id('chatInput').layoutWeight(1).fontSize(16).fontColor('#222222')
-            .placeholderColor('#AAAAAA').backgroundColor(Color.Transparent)
-            .constraintSize({ minHeight: 44, maxHeight: 112 })
-            .padding({ top: 12, bottom: 12, left: 8, right: 0 })
+            .placeholderColor('#878B92').backgroundColor(Color.Transparent)
+            .constraintSize({ minHeight: 44, maxHeight: 144 })
+            .borderRadius(0).padding({ top: 12, bottom: 12, left: 12, right: 4 })
+            .enterKeyType(EnterKeyType.NEW_LINE)
+            .onFocus(() => { this.inputFocused = true; })
+            .onBlur(() => { this.inputFocused = false; })
             .onChange((value: string) => { this.input = value; })
-          Button('↑', { type: ButtonType.Circle })
-            .id('sendMessage').width(44).height(44).fontSize(24)
-            .fontColor(this.input.trim().length > 0 && !this.busy ? '#FFFFFF' : '#BBBBBB')
-            .backgroundColor(this.input.trim().length > 0 && !this.busy ? '#222222' : '#F2F3F4')
-            .enabled(this.input.trim().length > 0 && !this.busy).onClick(() => { this.send(); })
+          Button({ type: ButtonType.Circle }) {
+            if (this.busy) {
+              if (this.stopRequested) {
+                LoadingProgress().width(20).height(20).color('#878B92')
+              } else {
+                Rect().width(14).height(14).radius(3).fill('#222222')
+              }
+            } else {
+              Image($r('app.media.send_arrow')).width(22).height(22)
+                .fillColor(this.input.trim().length > 0 ? '#FFFFFF' : '#9A9DA3')
+            }
+          }
+            .id('sendMessage').width(44).height(44).padding(0)
+            .accessibilityText(this.busy ? '停止生成' : '发送消息')
+            .backgroundColor(this.input.trim().length > 0 && !this.busy ? '#222222' : '#E9EBEE')
+            .enabled(this.busy ? !this.stopRequested : this.input.trim().length > 0)
+            .onClick(() => { if (this.busy) { this.stop(); } else { this.send(); } })
         }
-        .alignItems(VerticalAlign.Bottom).padding(8).width('100%')
-        .backgroundColor('#FFFFFF').borderRadius(28).border({ width: 1, color: '#E9E9E9' })
+        .id('messageComposer').alignItems(VerticalAlign.Bottom).padding(6).width('100%')
+        .backgroundColor('#F6F7F8').borderRadius(24)
+        .border({ width: 1, color: this.inputFocused ? '#CDD1D8' : '#F0F1F3' })
       }
-      .padding({ left: 16, right: 16, top: 8, bottom: 16 }).width('100%').backgroundColor('#FFFFFF')
+      .padding({ left: 16, right: 16, top: 8, bottom: 12 }).width('100%').backgroundColor('#FFFFFF')
     }.width('100%').height('100%').backgroundColor('#FFFFFF')
   }
 }
