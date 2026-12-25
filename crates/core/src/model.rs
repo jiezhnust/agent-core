@@ -1,9 +1,16 @@
 use crate::{Message, Tool};
 
-/// 模型每轮只有两种选择。
+/// 一次工具调用；ID 将调用与结果关联。
+#[derive(Debug, PartialEq)]
+pub struct ToolCall {
+    pub id: String,
+    pub name: String,
+    pub arguments: String,
+}
+
 #[derive(Debug, PartialEq)]
 pub enum ModelReply {
-    CallTool { id: String, name: String, arguments: String },
+    ToolCalls(Vec<ToolCall>),
     FinalAnswer(String),
 }
 

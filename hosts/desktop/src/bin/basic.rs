@@ -11,11 +11,11 @@ impl Model for DemoModel {
             Some(Message::User(task)) => {
                 println!("User: {task}");
                 println!("Model: call read_page");
-                Ok(ModelReply::CallTool {
+                Ok(ModelReply::ToolCalls(vec![agent_core::ToolCall {
                     id: "demo_call_1".to_owned(),
                     name: "read_page".to_owned(),
                     arguments: String::new(),
-                }.into())
+                }]).into())
             }
             Some(Message::ToolResult { result, .. }) => {
                 println!("Tool result: {result:?}");

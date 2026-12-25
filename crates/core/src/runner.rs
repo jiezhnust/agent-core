@@ -77,26 +77,31 @@ fn run_loop(
                 on_usage(predicted, usage);
                 return Ok(());
             }
-            ModelReply::CallTool { id, name, arguments } => {
-                messages.push(Message::ToolCall {
-                    id: id.clone(),
-                    name: name.clone(),
-                    arguments: arguments.clone(),
-                });
-
+            ModelReply::ToolCalls(calls) => {
+                // Validate before recording or executing any call.
+                let mut ids = std::collections::HashSet::new();
+                if calls.is_empty() || calls.iter().any(|call|
+                    call.id.is_empty() || call.name.is_empty() || !ids.insert(call.id.as_str())) {
+                    return Err("Invalid tool call batch".into());
+                }
+                for call in &calls {
+                    messages.push(Message::ToolCall {
+                        id: call.id.clone(), name: call.name.clone(), arguments: call.arguments.clone(),
+                    });
+                }
                 context.record(usage, messages.len());
                 on_usage(predicted, usage);
-
-                let result = match cancel.check() {
-                    Err(error) => Err(error),
-                    Ok(()) => match tools.iter().find(|tool| tool.name == name) {
-                        Some(tool) => (tool.execute)(&arguments),
-                        None => Err(format!("Unknown tool: {name}")),
-                    },
-                };
-
-                // 工具失败也交回模型；核心不擅自重复执行动作。
-                messages.push(Message::ToolResult { id, name, result });
+                for call in calls {
+                    let result = match cancel.check() {
+                        Err(error) => Err(error),
+                        Ok(()) => match tools.iter().find(|tool| tool.name == call.name) {
+                            Some(tool) => (tool.execute)(&call.arguments),
+                            None => Err(format!("Unknown tool: {}", call.name)),
+                        },
+                    };
+                    // Cancellation still produces a paired result for every call.
+                    messages.push(Message::ToolResult { id: call.id, name: call.name, result });
+                }
                 cancel.check()?;
             }
         }
@@ -116,7 +121,7 @@ mod tests {
         impl Model for UsageModel {
             fn reply(&mut self, _: &[Message], _: &[Tool]) -> Result<ModelResponse, String> {
                 Ok(ModelResponse {
-                    reply: ModelReply::CallTool { id: "1".into(), name: "missing".into(), arguments: "".into() },
+                    reply: ModelReply::ToolCalls(vec![crate::ToolCall { id: "1".into(), name: "missing".into(), arguments: "".into() }]),
                     usage: Some(TokenUsage { input_tokens: 20, output_tokens: 5 }),
                 })
             }
@@ -133,7 +138,7 @@ mod tests {
         impl Model for UsageModel {
             fn reply(&mut self, messages: &[Message], _: &[Tool]) -> Result<ModelResponse, String> {
                 let reply = if messages.len() == 1 {
-                    ModelReply::CallTool { id: "idid".into(), name: "read".into(), arguments: "".into() }
+                    ModelReply::ToolCalls(vec![crate::ToolCall { id: "idid".into(), name: "read".into(), arguments: "".into() }])
                 } else { ModelReply::FinalAnswer("done".into()) };
                 Ok(ModelResponse { reply, usage: Some(TokenUsage { input_tokens: 100, output_tokens: 10 }) })
             }
@@ -187,11 +192,11 @@ mod tests {
             assert_eq!(tools.len(), 1);
             if messages.len() == 1 {
                 assert_eq!(messages[0], Message::User("Inspect current page".to_owned()));
-                return Ok(ModelReply::CallTool {
+                return Ok(ModelReply::ToolCalls(vec![crate::ToolCall {
                     id: "call_1".to_owned(),
                     name: self.tool_name.to_owned(),
                     arguments: "current".to_owned(),
-                }.into());
+                }]).into());
             }
             assert_eq!(messages.len(), 3);
             assert_eq!(messages[1], Message::ToolCall {
@@ -332,5 +337,74 @@ mod stream_tests {
         let before = format!("{:?}", session.messages);
         assert!(run_stream(&mut session, &mut StreamingModel { fail: true }, &[], 1, &budget, |_| {}).is_err());
         assert_eq!(format!("{:?}", session.messages), before);
+    }
+}
+
+#[cfg(test)]
+mod batch_tests {
+    use super::*;
+    use crate::{ModelResponse, ToolCall, CancellationToken, CANCELLED};
+
+    struct BatchModel { ids: Vec<&'static str>, requests: usize }
+    impl Model for BatchModel {
+        fn reply(&mut self, messages: &[Message], _: &[Tool]) -> Result<ModelResponse, String> {
+            self.requests += 1;
+            if self.requests == 1 {
+                return Ok(ModelReply::ToolCalls(self.ids.iter().map(|id| ToolCall {
+                    id: (*id).into(), name: "work".into(), arguments: (*id).into(),
+                }).collect()).into());
+            }
+            assert!(matches!(&messages[1], Message::ToolCall { id, .. } if id == "a"));
+            assert!(matches!(&messages[2], Message::ToolCall { id, .. } if id == "b"));
+            assert!(matches!(&messages[3], Message::ToolResult { id, result: Err(_), .. } if id == "a"));
+            assert!(matches!(&messages[4], Message::ToolResult { id, result: Ok(value), .. } if id == "b" && value == "b"));
+            Ok(ModelReply::FinalAnswer("done".into()).into())
+        }
+    }
+    fn session() -> Session { Session::new(vec![Message::User("go".into())]) }
+    fn model(ids: Vec<&'static str>) -> BatchModel { BatchModel { ids, requests: 0 } }
+
+    #[test]
+    fn batch_results_reach_next_model_even_when_first_tool_fails() {
+        let tools = [Tool { name: "work", description: "test", execute: |input|
+            if input == "a" { Err("failed".into()) } else { Ok(input.into()) } }];
+        let mut session = session();
+        let mut notifications = 0;
+        run_with_usage(&mut session, &mut model(vec!["a", "b"]), &tools, 2,
+            &context::ContextBudget { max_chars: 1000 }, |_| notifications += 1).unwrap();
+        assert_eq!(notifications, 2, "Usage is reported once per model response");
+        assert_eq!(session.messages.last(), Some(&Message::Assistant("done".into())));
+    }
+
+    #[test]
+    fn invalid_batch_is_rejected_before_recording_or_execution() {
+        let tools = [Tool { name: "work", description: "test", execute: |_| panic!("must not execute") }];
+        for ids in [vec![], vec![""], vec!["a", "a"]] {
+            let mut session = session();
+            assert_eq!(run(&mut session, &mut model(ids), &tools, 1,
+                &context::ContextBudget { max_chars: 1000 }).unwrap_err(), "Invalid tool call batch");
+            assert_eq!(session.messages.len(), 1);
+        }
+    }
+
+    #[test]
+    fn cancellation_skips_remaining_calls_and_keeps_every_result_paired() {
+        thread_local! { static SIGNAL: std::cell::RefCell<Option<CancellationToken>> = const { std::cell::RefCell::new(None) }; }
+        fn execute(input: &str) -> Result<String, String> {
+            assert_eq!(input, "a", "Second tool must not execute");
+            SIGNAL.with(|signal| signal.borrow().as_ref().unwrap().cancel());
+            Ok("completed".into())
+        }
+        let cancel = CancellationToken::default();
+        SIGNAL.with(|signal| *signal.borrow_mut() = Some(cancel.clone()));
+        let tools = [Tool { name: "work", description: "test", execute }];
+        let mut session = session();
+        let mut model = model(vec!["a", "b"]);
+        assert_eq!(run_stream_cancellable(&mut session, &mut model, &tools, 2,
+            &context::ContextBudget { max_chars: 1000 }, &cancel, |_| {}).unwrap_err(), CANCELLED);
+        assert_eq!(model.requests, 1);
+        assert_eq!(session.messages.len(), 5);
+        assert!(matches!(&session.messages[3], Message::ToolResult { id, result: Ok(_), .. } if id == "a"));
+        assert!(matches!(&session.messages[4], Message::ToolResult { id, result: Err(error), .. } if id == "b" && error == CANCELLED));
     }
 }

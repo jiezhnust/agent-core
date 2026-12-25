@@ -50,7 +50,22 @@ pub fn send(path: &str, input: &str, cancel: &CancellationToken, on_text: &mut d
         if input.trim().is_empty() { return Err("Message is empty".to_owned()); }
         let mut guard = CHAT.get_or_init(|| Mutex::new(None)).lock().map_err(|_| "Session lock failed")?;
         if guard.is_none() { *guard = Some(Chat::new(path, cancel)?); }
-        guard.as_mut().ok_or("Session not initialized")?.send(input, cancel, on_text)
+        let chat = guard.as_mut().ok_or("Session not initialized")?;
+        let result = chat.send(input, cancel, on_text);
+        #[cfg(debug_assertions)]
+        if let Some(session) = chat.sessions.get_session(chat.id) {
+            let start = session.messages.iter().rposition(|m| matches!(m, Message::User(_))).unwrap_or(0);
+            let events: Vec<Value> = session.messages[start..].iter().filter_map(|message| match message {
+                Message::ToolCall { id, name, .. } => Some(json!({"event":"call", "id":id, "name":name})),
+                Message::ToolResult { id, result, .. } => Some(json!({"event":"result", "id":id, "ok":result.is_ok()})),
+                Message::Assistant(_) => Some(json!({"event":"answer"})),
+                _ => None,
+            }).collect();
+            if let Some(directory) = std::path::Path::new(path).parent() {
+                let _ = std::fs::write(directory.join("last-run-diagnostics.json"), json!({"ok":result.is_ok(),"events":events}).to_string());
+            }
+        }
+        result
     })();
     match result {
         Ok(answer) => json!({"ok":true,"answer":answer}).to_string(),

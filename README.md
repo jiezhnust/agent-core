@@ -27,7 +27,7 @@ hosts/harmony          鸿蒙 UI、原生桥接与配置 → core + model-http
 
 ![Agent 核心职责与协作](docs/architecture/core-layers.svg)
 
-流式文本已实现：协议适配层解析增量，core 通过回调交给宿主，完成后记录完整回复。现已支持每次回复一个流式工具调用，完成并校验后由 core 执行。
+流式文本已实现：协议适配层解析增量，core 通过回调交给宿主，完成后记录完整回复。现已支持每次回复多个流式工具调用，完成并校验后由 core 执行。
 
 下面单独展示代码依赖方向：
 
@@ -69,7 +69,7 @@ cargo run -p agent-desktop --bin basic
 cargo test --workspace
 ```
 
-`run()` 借用宿主持有的 `&mut Session`，循环调用 `Model::reply()`。模型返回工具调用时，核心查找并执行工具，把成功或失败结果追加到对话；模型返回最终回答时结束，返回 `Ok(())`。达到轮数上限则报错，已经追加的消息仍保留。上限按每次 `run()` 单独计算。
+`run()` 借用宿主持有的 `&mut Session`，循环调用 `Model::reply()`。模型返回 `ToolCalls(Vec<ToolCall>)` 时，核心按顺序执行这一批工具，把每个成功或失败结果追加到对话，再请求模型；模型返回最终回答时结束，返回 `Ok(())`。达到轮数上限则报错，已经追加的消息仍保留。上限按每次 `run()` 单独计算。
 
 连续会话由宿主复用同一个 `Session`，其中 `messages` 保存历史，`usage` 保存用量基准。每次调用前追加用户消息：
 
@@ -100,13 +100,13 @@ run(&mut session, &mut model, &tools, 4, &budget)?;
 阅读 [OpenAI 适配器](crates/openai-adapter/src/lib.rs)。文本入口与工具入口：
 
 - `build_request()`：将用户和助手消息转换为 OpenAI 兼容 Chat Completions 请求 JSON。
-- `parse_response()`：将正常文本或单工具调用转换为 `ModelReply`。
+- `parse_response()`：将正常文本或工具调用批次转换为 `ModelReply`。
 
 ```sh
 cargo test -p agent-openai-adapter
 ```
 
-协议转换放在独立的 `agent-openai-adapter` crate，依赖 `agent-core`，不引入 HTTP 客户端。`build_request_with_tools()` 支持每轮一个工具调用：序列化工具定义和历史，模型返回的调用 ID 原样保存，工具结果用同一个 `tool_call_id` 回传。参数暂固定为 `{"input":"文本"}`，协议层与核心文本参数互转。多工具调用、无效参数、缺少 ID、截断响应和不配对的结果明确报错。
+协议转换放在独立的 `agent-openai-adapter` crate，依赖 `agent-core`，不引入 HTTP 客户端。`build_request_with_tools()` 支持序列化一批工具调用及其配对结果；非流式响应可解析一批调用：序列化工具定义和历史，模型返回的调用 ID 原样保存，工具结果用同一个 `tool_call_id` 回传。参数暂固定为 `{"input":"文本"}`，协议层与核心文本参数互转。空调用批次、重复 ID、无效参数、缺少 ID、截断响应和不配对的结果明确报错。
 
 协议参考：[Chat Completions API](https://developers.openai.com/api/reference/resources/chat)。这里只实现明确声明的子集，不承诺完整兼容。
 
@@ -230,13 +230,13 @@ ID 仅在所属管理器生命周期内唯一，不能跨管理器混用，也�
 
 `Model::stream(messages, tools, on_text)` 在同步调用期间发送文字增量，最终返回完整 `ModelResponse`。默认实现调用非流式 `reply()` 并回调一次；共享 `HttpModel` 覆盖为真实 SSE，桌面与鸿蒙均复用。`run_stream` 和 `SessionManager::run_stream` 将回调传给模型并转交宿主，完成后才记录完整回复与实际用量。断流时显示过的文字不可撤回，但不会作为完整助手回复写入历史。
 
-共享模型接入使用不绑定 HTTP 的 `eventsource-stream` 解析 SSE 字节事件；OpenAI 适配层的 `streaming::ResponseStream` 只解析事件 data 中的模型 JSON。请求启用 `stream` 和 `stream_options.include_usage`，只有正常 `stop` 与 `[DONE]` 后才提交回答。错误、截断和不支持的多工具增量明确报错，不自动重试。桌面流式入口可传入工具列表；已有非流式工具闭环保留。共享接入通过 Tokio 异步 I/O 驱动 SSE，保留 core 的同步接口。网络等待可被取消，底层运行时持续驱动连接清理。
+共享模型接入使用不绑定 HTTP 的 `eventsource-stream` 解析 SSE 字节事件；OpenAI 适配层的 `streaming::ResponseStream` 只解析事件 data 中的模型 JSON。请求启用 `stream` 和 `stream_options.include_usage`，只有正常 `stop` 与 `[DONE]` 后才提交回答。错误、截断和无效工具增量明确报错，不自动重试。桌面流式入口可传入工具列表；已有非流式工具闭环保留。共享接入通过 Tokio 异步 I/O 驱动 SSE，保留 core 的同步接口。网络等待可被取消，底层运行时持续驱动连接清理。
 
 Windows `chat.cmd` 现在逐段显示回答；每收到一段都会刷新控制台。仍不支持取消和会话持久化。
 
-### 单个流式工具调用
+### 流式工具调用批次
 
-`ResponseStream` 按 index 0 累积调用 ID、函数名和参数字符串；收到 `finish_reason: tool_calls` 及 `[DONE]` 后，复用完整回复解析器验证并返回 `ModelReply::CallTool`。core 使用原有循环执行工具、记录结果并再次流式请求模型。当前参数仍固定为 `{"input":"文本"}`，多个工具调用、缺失 ID、非法参数或中断均报错，不执行残缺调用。`real_model` 演示使用流式工具闭环；交互聊天仍默认不配置工具。
+`ResponseStream` 按 index 分别累积每个调用的 ID、函数名和参数字符串；收到 `finish_reason: tool_calls` 及 `[DONE]` 后，复用完整回复解析器验证并返回 `ModelReply::ToolCalls(calls)`。core 使用原有循环执行工具、记录结果并再次流式请求模型。当前参数仍固定为 `{"input":"文本"}`，重复 ID、索引缺失、缺失 ID、非法参数或中断均报错，不执行残缺调用。`real_model` 演示使用流式工具闭环；交互聊天仍默认不配置工具。
 
 鸿蒙流式展示：Rust `run_stream` → C ABI 字节回调 → N-API 线程安全函数 → ArkTS 文本增量。原生队列有界，Promise 在排队回调处理完成后结束；断流的部分文字标为未完成，core 不提交不完整回复。
 
@@ -256,3 +256,7 @@ core 定义一次性 `CancellationToken`，由宿主持有并克隆给执行端�
 覆盖元数据、响应头和 SSE 正文等待；取消时丢弃活动请求/响应，让 HTTP 库清理连接，
 保留客户端供下一次请求使用。此操作不保证模型服务立即停止生成或停止计费。
 鸿蒙宿主已接入 Stop，Windows 控制台暂未提供停止交互。
+
+### 核心工具批次
+
+`ToolCall` 保存 ID、名称和文本参数；`ModelReply::ToolCalls(Vec<ToolCall>)` 表达一轮模型返回的调用列表。core 先记录整批调用，再依次执行并记录结果，用量每次模型回复只记录一次。空列表、空 ID/名称和批次内重复 ID 会在执行前报错。取消后剩余调用不执行，但补上取消结果，保持历史配对。协议适配层会把相邻调用合为一条 assistant 消息；非流式 JSON 响应支持多调用解析，并已用固定响应验证两次工具执行、结果回传和最终回答闭环。SSE 支持同一事件内多条调用和跨事件交错的参数片段，按 index 排序，整批校验通过后才交给 core。请求设置 `parallel_tool_calls: true` 允许模型返回多调用，实际工具执行仍串行。已用固定 SSE 事件验证完整闭环与断流拒绝；2026-12-25 在 Pura 70 上使用 GLM-5.4 实测，一批返回两次 `get_current_time` 调用，两个结果成功回传后显示 UTC 与北京时间。

@@ -1,5 +1,5 @@
 //! OpenAI 兼容 Chat Completions 的最小文本子集。
-//! 只转换 JSON，不发送请求。每轮支持一个文本工具调用，支持文本流式解析，支持单个流式工具调用，不支持图片。
+//! 只转换 JSON，不发送请求。支持一批文本工具调用，支持文本流式解析，支持多调用流式解析，不支持图片。
 
 use agent_core::{Message, ModelReply, ModelResponse, Tool};
 use serde_json::{json, Value};
@@ -15,7 +15,7 @@ pub fn build_request_with_tools(model: &str, messages: &[Message], tools: &[Tool
     request["model"] = json!(model);
     request["stream"] = json!(false);
     if !tools.is_empty() {
-        request["parallel_tool_calls"] = json!(false);
+        request["parallel_tool_calls"] = json!(true);
     }
     Ok(request.to_string())
 }
@@ -28,23 +28,34 @@ pub fn estimate_prompt(messages: &[Message], tools: &[Tool]) -> Result<u64, Stri
 
 fn prompt_fields(messages: &[Message], tools: &[Tool]) -> Result<Value, String> {
     let mut chat_messages = Vec::new();
-    let mut pending: Option<(&str, &str)> = None;
+    let mut pending: Vec<(&str, &str)> = Vec::new();
+    let mut collecting_calls = false;
 
     for message in messages {
         let value = match message {
-            Message::System(text) if pending.is_none() => json!({"role": "system", "content": text}),
-            Message::User(text) if pending.is_none() => json!({"role": "user", "content": text}),
-            Message::Assistant(text) if pending.is_none() => json!({"role": "assistant", "content": text}),
-            Message::ToolCall { id, name, arguments } if pending.is_none() && !id.is_empty() => {
-                pending = Some((id, name));
-                json!({"role": "assistant", "content": null, "tool_calls": [{
-                    "id": id, "type": "function", "function": {
-                        "name": name, "arguments": json!({"input": arguments}).to_string()
-                    }
-                }]})
+            Message::System(text) if pending.is_empty() => json!({"role": "system", "content": text}),
+            Message::User(text) if pending.is_empty() => json!({"role": "user", "content": text}),
+            Message::Assistant(text) if pending.is_empty() => json!({"role": "assistant", "content": text}),
+            Message::ToolCall { id, name, arguments } if !id.is_empty() && (pending.is_empty() || collecting_calls) => {
+                if pending.iter().any(|(existing, _)| existing == id) {
+                    return Err("Duplicate tool call ID".into());
+                }
+                let call = json!({"id": id, "type": "function", "function": {
+                    "name": name, "arguments": json!({"input": arguments}).to_string()
+                }});
+                if collecting_calls {
+                    let previous: &mut Value = chat_messages.last_mut().unwrap();
+                    previous["tool_calls"].as_array_mut().unwrap().push(call);
+                    pending.push((id, name));
+                    continue;
+                }
+                collecting_calls = true;
+                pending.push((id, name));
+                json!({"role": "assistant", "content": null, "tool_calls": [call]})
             }
-            Message::ToolResult { id, name, result } if pending == Some((id.as_str(), name.as_str())) => {
-                pending = None;
+            Message::ToolResult { id, name, result } if pending.first() == Some(&(id.as_str(), name.as_str())) => {
+                collecting_calls = false;
+                pending.remove(0);
                 let content = match result {
                     Ok(text) => json!({"ok": true, "output": text}),
                     Err(error) => json!({"ok": false, "error": error}),
@@ -55,7 +66,7 @@ fn prompt_fields(messages: &[Message], tools: &[Tool]) -> Result<Value, String> 
         };
         chat_messages.push(value);
     }
-    if pending.is_some() {
+    if !pending.is_empty() {
         return Err("Tool call is missing its result".to_owned());
     }
 
@@ -74,7 +85,7 @@ fn prompt_fields(messages: &[Message], tools: &[Tool]) -> Result<Value, String> 
     Ok(request)
 }
 
-/// 只接受正常结束的完整文本回答，其他结果明确报错。
+/// 接受正常结束的完整文本回答或工具调用批次；整批校验后才返回。
 pub fn parse_response(body: &str) -> Result<ModelResponse, String> {
     let mut response = parse_reply(body)?;
     let value: Value = serde_json::from_str(body).map_err(|_| "Invalid response JSON")?;
@@ -116,23 +127,32 @@ fn parse_reply(body: &str) -> Result<ModelResponse, String> {
     }
     if choice["finish_reason"] == "tool_calls" {
         let calls = message["tool_calls"].as_array().ok_or("Missing tool calls")?;
-        if calls.len() != 1 {
-            return Err("Expected exactly one tool call".to_owned());
+        if calls.is_empty() {
+            return Err("Expected at least one tool call".to_owned());
         }
-        let call = &calls[0];
-        if call["type"] != "function" {
-            return Err("Expected a function tool call".to_owned());
+        let mut parsed = Vec::with_capacity(calls.len());
+        let mut ids = std::collections::HashSet::new();
+        for call in calls {
+            if call["type"] != "function" {
+                return Err("Expected a function tool call".to_owned());
+            }
+            let id = call["id"].as_str().filter(|v| !v.is_empty()).ok_or("Missing tool call ID")?;
+            if !ids.insert(id) {
+                return Err("Duplicate tool call ID".to_owned());
+            }
+            let name = call["function"]["name"].as_str().filter(|v| !v.is_empty()).ok_or("Missing tool name")?;
+            let arguments: Value = serde_json::from_str(call["function"]["arguments"].as_str()
+                .ok_or("Missing tool arguments")?).map_err(|_| "Invalid tool arguments JSON")?;
+            let object = arguments.as_object().ok_or("Expected tool arguments object")?;
+            if object.len() != 1 {
+                return Err("Expected only the input argument".to_owned());
+            }
+            let input = arguments["input"].as_str().ok_or("Expected string input")?;
+            parsed.push(agent_core::ToolCall {
+                id: id.to_owned(), name: name.to_owned(), arguments: input.to_owned(),
+            });
         }
-        let id = call["id"].as_str().filter(|v| !v.is_empty()).ok_or("Missing tool call ID")?;
-        let name = call["function"]["name"].as_str().filter(|v| !v.is_empty()).ok_or("Missing tool name")?;
-        let arguments: Value = serde_json::from_str(call["function"]["arguments"].as_str()
-            .ok_or("Missing tool arguments")?).map_err(|_| "Invalid tool arguments JSON")?;
-        let object = arguments.as_object().ok_or("Expected tool arguments object")?;
-        if object.len() != 1 {
-            return Err("Expected only the input argument".to_owned());
-        }
-        let input = arguments["input"].as_str().ok_or("Expected string input")?;
-        return Ok(ModelReply::CallTool { id: id.to_owned(), name: name.to_owned(), arguments: input.to_owned() }.into());
+        return Ok(ModelReply::ToolCalls(parsed).into());
     }
     if choice["finish_reason"] != "stop" || !message["tool_calls"].is_null() {
         return Err("Response did not finish with a final answer".to_owned());
@@ -224,7 +244,8 @@ mod tests {
     #[test]
     fn tool_protocol_round_trip_preserves_id_arguments_and_result() {
         let reply = parse_response(&tool_response(json!([call()]))).unwrap();
-        let ModelReply::CallTool { id, name, arguments } = reply.reply else { panic!("Expected tool call") };
+        let ModelReply::ToolCalls(mut calls) = reply.reply else { panic!("Expected tool calls") };
+        let agent_core::ToolCall { id, name, arguments } = calls.remove(0);
         assert_eq!(arguments, "current");
         let tools = [Tool { name: "read_page", description: "Read page", execute: |_| Ok("Home".into()) }];
         for result in [Ok("Home".to_owned()), Err("Disconnected".to_owned())] {
@@ -237,6 +258,63 @@ mod tests {
             assert_eq!(request["messages"][2]["tool_call_id"], "call_read_1");
             let content: Value = serde_json::from_str(request["messages"][2]["content"].as_str().unwrap()).unwrap();
             assert_eq!(content["ok"], result.is_ok());
+        }
+    }
+
+    #[test]
+    fn two_calls_execute_and_both_results_reach_next_request() {
+        fn calls() -> Value {
+            json!([
+                {"id":"first", "type":"function", "function":{"name":"read_page", "arguments":"{\"input\":\"home\"}"}},
+                {"id":"second", "type":"function", "function":{"name":"read_title", "arguments":"{\"input\":\"details\"}"}}
+            ])
+        }
+        struct BatchModel { requests: usize }
+        impl agent_core::Model for BatchModel {
+            fn reply(&mut self, messages: &[Message], tools: &[Tool]) -> Result<ModelResponse, String> {
+                let request: Value = serde_json::from_str(&build_request_with_tools("demo", messages, tools)?).unwrap();
+                self.requests += 1;
+                if self.requests == 1 {
+                    let mut response: Value = serde_json::from_str(&tool_response(calls())).unwrap();
+                    response["usage"] = json!({"prompt_tokens":100, "completion_tokens":30});
+                    return parse_response(&response.to_string());
+                }
+                assert_eq!(request["messages"][1]["tool_calls"], calls());
+                assert_eq!(request["messages"].as_array().unwrap().len(), 4);
+                for (index, id, output) in [(2, "first", "Home"), (3, "second", "Details")] {
+                    assert_eq!(request["messages"][index]["tool_call_id"], id);
+                    let content: Value = serde_json::from_str(request["messages"][index]["content"].as_str().unwrap()).unwrap();
+                    assert_eq!(content, json!({"ok":true, "output":output}));
+                }
+                parse_response(r#"{"choices":[{"finish_reason":"stop","message":{"role":"assistant","content":"Home / Details"}}]}"#)
+            }
+        }
+        let tools = [
+            Tool { name:"read_page", description:"Read page", execute: |input| { assert_eq!(input,"home"); Ok("Home".into()) } },
+            Tool { name:"read_title", description:"Read title", execute: |input| { assert_eq!(input,"details"); Ok("Details".into()) } },
+        ];
+        let mut model = BatchModel { requests:0 };
+        let mut session = agent_core::Session::new(vec![Message::User("Read both".into())]);
+        let mut usages = Vec::new();
+        agent_core::run_with_usage(&mut session, &mut model, &tools, 2,
+            &agent_core::context::ContextBudget { max_chars:10000 }, |usage| usages.push(usage)).unwrap();
+        assert_eq!(model.requests, 2);
+        assert_eq!(usages, [Some(agent_core::TokenUsage { input_tokens:100, output_tokens:30 }), None]);
+        assert_eq!(session.messages.last(), Some(&Message::Assistant("Home / Details".into())));
+    }
+
+    #[test]
+    fn malformed_later_call_rejects_entire_batch() {
+        for field in ["id", "name", "arguments", "type"] {
+            let mut invalid = call();
+            invalid["id"] = json!("second");
+            match field {
+                "id" => invalid["id"] = json!(""),
+                "name" => invalid["function"]["name"] = json!(""),
+                "arguments" => invalid["function"]["arguments"] = json!("{"),
+                _ => invalid["type"] = json!("unsupported"),
+            }
+            assert!(parse_response(&tool_response(json!([call(), invalid]))).is_err(), "Accepted invalid {field}");
         }
     }
 
@@ -336,3 +414,23 @@ mod metadata_tests {
 }
 
 pub mod streaming;
+
+#[cfg(test)]
+mod batch_history_tests {
+    use super::*;
+    #[test]
+    fn adjacent_calls_form_one_assistant_message_before_all_results() {
+        let messages = [
+            Message::ToolCall { id: "a".into(), name: "read".into(), arguments: "first".into() },
+            Message::ToolCall { id: "b".into(), name: "read".into(), arguments: "second".into() },
+            Message::ToolResult { id: "a".into(), name: "read".into(), result: Ok("one".into()) },
+            Message::ToolResult { id: "b".into(), name: "read".into(), result: Err("failed".into()) },
+        ];
+        let request: Value = serde_json::from_str(&build_request("test", &messages).unwrap()).unwrap();
+        assert_eq!(request["messages"].as_array().unwrap().len(), 3);
+        assert_eq!(request["messages"][0]["tool_calls"].as_array().unwrap().len(), 2);
+        assert_eq!(request["messages"][1]["tool_call_id"], "a");
+        assert_eq!(request["messages"][2]["tool_call_id"], "b");
+        assert!(build_request("test", &messages[..3]).is_err());
+    }
+}

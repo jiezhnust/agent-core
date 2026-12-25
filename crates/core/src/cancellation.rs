@@ -24,7 +24,7 @@ mod tests {
         fn stream(&mut self, _: &[Message], _: &[Tool], callback: &mut dyn FnMut(&str)) -> Result<ModelResponse, String> {
             callback("partial");
             self.0.cancel();
-            Ok(ModelReply::CallTool { id: "c1".into(), name: "danger".into(), arguments: "".into() }.into())
+            Ok(ModelReply::ToolCalls(vec![crate::ToolCall { id: "c1".into(), name: "danger".into(), arguments: "".into() }]).into())
         }
     }
     #[test]
@@ -63,7 +63,7 @@ mod tests {
         impl Model for ToolModel {
             fn reply(&mut self, messages: &[Message], _: &[Tool]) -> Result<ModelResponse, String> {
                 assert_eq!(messages.len(), 1, "No next model call after cancelled tool");
-                Ok(ModelReply::CallTool { id: "c1".into(), name: "work".into(), arguments: "".into() }.into())
+                Ok(ModelReply::ToolCalls(vec![crate::ToolCall { id: "c1".into(), name: "work".into(), arguments: "".into() }]).into())
             }
         }
         let cancel = CancellationToken::default();

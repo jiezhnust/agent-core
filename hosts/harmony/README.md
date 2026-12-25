@@ -77,3 +77,9 @@ queue (64 events). ArkTS receives those fragments on its own thread and updates
 the UI. The Promise settles after the queue has drained; the final full reply
 replaces the partial view rather than appending a duplicate. The status displays
 the number of received chunks. Interrupted text is labelled incomplete.
+
+## Debug tool-call diagnostics
+
+Debug builds save `last-run-diagnostics.json` beside the private model config after a request. It records only call IDs, tool names, result success flags and answer completion for the latest user turn; prompts, model text, tool outputs and credentials are excluded. Consecutive call events before result events confirm one batch. This is test diagnostics, not session persistence.
+
+On 2026-12-25, the signed debug HAP was installed on Pura 70 and tested through the chat UI with GLM-5.4. One response produced two `get_current_time` calls, both succeeded, and the assistant displayed UTC and +08:00 timestamps. Local evidence is in `build-logs/phone-multi-tool-diagnostics.json` and `build-logs/phone-multi-tool.png` (ignored by Git).
