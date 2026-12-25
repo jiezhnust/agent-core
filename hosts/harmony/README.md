@@ -11,6 +11,14 @@ clock. Its text input accepts `UTC` or `+08:00`; the assistant defaults to +08:0
 when the user does not specify a timezone. It cannot control other apps yet.
 Core remains unchanged and has no HarmonyOS dependencies.
 
+Assistant replies use `@lidary/markdown` for native Markdown rendering (headings,
+emphasis, lists, code blocks and tables). `ReplyMarkdown.ets` parses the latest
+streaming snapshot in order; user messages and failed replies remain plain text.
+Code blocks bind directly to the latest parsed text so unfinished fences keep
+updating. Tables use a small native `MarkdownTable` with explicit column widths;
+wide tables and code blocks scroll horizontally. Long-press text to copy.
+The original Markdown stored in the session is unchanged.
+
 ## Build on this Windows workstation
 
 Install the Rust target once:

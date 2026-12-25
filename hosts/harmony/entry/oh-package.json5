@@ -6,6 +6,7 @@
   "author": "",
   "license": "",
   "dependencies": {
-    "libagent_bridge.so": "file:./src/main/cpp/types/libagent_bridge"
+    "libagent_bridge.so": "file:./src/main/cpp/types/libagent_bridge",
+    "@lidary/markdown": "3.0.5"
   }
 }

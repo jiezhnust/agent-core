@@ -1,6 +1,7 @@
 import { chat } from 'libagent_bridge.so';
 import { common } from '@kit.AbilityKit';
 import { KeyboardAvoidMode } from '@kit.ArkUI';
+import { ReplyMarkdown } from '../components/ReplyMarkdown';
 
 interface ChatResult { ok: boolean; answer?: string; error?: string; }
 @Observed
@@ -21,6 +22,7 @@ class ChatMessage {
 struct MessageBubble {
   @ObjectLink message: ChatMessage;
   @Prop busy: boolean = false;
+  onReplyLayout: () => void = () => {};
   build() {
     Row({ space: 8 }) {
       Column({ space: 8 }) {
@@ -29,10 +31,16 @@ struct MessageBubble {
             LoadingProgress().width(16).height(16).color('#999999')
             Text('正在思考…').fontSize(14).fontColor('#999999')
           }.height(24)
-        } else {
+        } else if (this.message.user) {
           Text(this.message.text).id(`message-${this.message.id}`)
             .fontSize(16).fontColor(this.message.failed ? '#A64B3D' : '#222222')
             .lineHeight(25).copyOption(CopyOptions.InApp)
+        } else {
+          ReplyMarkdown({ text: this.message.text, failed: this.message.failed })
+            .id(`message-${this.message.id}`).width('100%')
+            .onAreaChange((oldArea: Area, newArea: Area) => {
+              if (oldArea.height !== newArea.height) { this.onReplyLayout(); }
+            })
         }
       }
       .alignItems(HorizontalAlign.Start)
@@ -129,7 +137,8 @@ struct Index {
         Scroll(this.scroller) {
           Column({ space: 20 }) {
             ForEach(this.messages, (message: ChatMessage) => {
-              MessageBubble({ message: message, busy: this.busy })
+              MessageBubble({ message: message, busy: this.busy,
+                onReplyLayout: () => { this.scrollToLatest(); } })
             }, (message: ChatMessage) => `${message.id}`)
           }.width('100%').padding({ left: 16, right: 16, top: 24, bottom: 24 })
         }
