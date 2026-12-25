@@ -122,3 +122,22 @@ mid-run may lose that run's progress; unfinished streamed text is not restored a
 a complete assistant reply. This does not promise exactly-once tool execution.
 
 Persistence verified on Pura 70 with live GLM-5.4: saved `GENERAL4826` for the general assistant and `MENTOR9371` for the mentor, force-stopped and relaunched the app, confirmed both visible histories restored, and each agent recalled only its own marker. Downloaded JSON records contained no marker from the other agent. All 62 workspace tests passed; signed debug build/install succeeded.
+
+## Local voice input
+
+Tap the microphone, grant microphone permission, speak Mandarin, then tap again
+to finish (the short-speech engine can also finish automatically). Recognition
+uses Harmony Core Speech Kit, `zh-CN`, offline `online: 1`, with system microphone
+capture `recognitionMode: 0`. The result is appended to the existing draft and
+remains editable; it is never sent automatically. Tap Send separately to send
+text to the cloud model. No audio file is stored or uploaded by this app.
+
+`ets/voice/VoiceInput.ets` owns engine lifecycle, stale callback protection and
+timeouts. Recording stops on backgrounding, page disappearance, or agent switch.
+Typed editing and sending are disabled until dictation finishes. Denied microphone
+permission, missing local resources, engine errors and timeouts are surfaced in
+the composer. No changes to Rust core are required.
+
+Official API: https://developer.huawei.com/consumer/en/doc/harmonyos-references/hms-ai-speechrecognizer/
+
+Verified on Pura 70: microphone permission prompt appeared; the user confirmed that “你好。” was transcribed via the new microphone button, then sent and answered by the model. A second listening session showed “正在聆听…”; pressing Home and returning cleared recording state. Signed debug build and installation passed. This was not an airplane-mode test.

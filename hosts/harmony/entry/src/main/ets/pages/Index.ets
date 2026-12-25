@@ -1,6 +1,7 @@
 import { chat, cancelChat, listAgents, loadHistory } from 'libagent_bridge.so';
 import { common } from '@kit.AbilityKit';
 import { KeyboardAvoidMode } from '@kit.ArkUI';
+import { VoiceInput } from '../voice/VoiceInput';
 import { ReplyMarkdown } from '../components/ReplyMarkdown';
 
 interface ChatResult { ok: boolean; cancelled?: boolean; answer?: string; error?: string; }
@@ -66,6 +67,11 @@ struct MessageBubble {
 @Entry
 @Component
 struct Index {
+  @State voiceState: string = '';
+  @State voiceError: string = '';
+  private voicePrefix: string = '';
+  private voice?: VoiceInput;
+  private onVoiceBackground: () => void = () => { this.voice?.cancel(); };
   @State historyError: string = '';
   @State agentIndex: number = 0;
   @State agents: AgentChoice[] = [];
@@ -85,6 +91,28 @@ struct Index {
     this.getUIContext().setKeyboardAvoidMode(KeyboardAvoidMode.RESIZE);
     this.agents = JSON.parse(listAgents()) as AgentChoice[];
     this.restoreHistory();
+    this.voice = new VoiceInput((text: string) => { this.input = this.voicePrefix + text; },
+      (state: string) => { this.voiceState = state; }, (message: string) => { this.voiceError = message; });
+    const context = this.getUIContext().getHostContext() as common.UIAbilityContext;
+    context.eventHub.on('voiceBackground', this.onVoiceBackground);
+  }
+
+  aboutToDisappear(): void {
+    this.voice?.cancel();
+    const context = this.getUIContext().getHostContext() as common.UIAbilityContext;
+    context.eventHub.off('voiceBackground', this.onVoiceBackground);
+  }
+
+  onPageHide(): void { this.voice?.cancel(); }
+
+  private dictate(): void {
+    if (this.busy) { return; }
+    if (this.voiceState.length > 0) { this.voice?.finish(); return; }
+    this.voiceError = '';
+    this.voicePrefix = this.input;
+    this.getUIContext().getFocusController().clearFocus();
+    const context = this.getUIContext().getHostContext() as common.UIAbilityContext;
+    this.voice?.start(context);
   }
 
   private restoreHistory(): void {
@@ -126,6 +154,8 @@ struct Index {
 
   private switchAgent(index: number): void {
     if (this.busy || index === this.agentIndex || index < 0 || index >= this.agents.length) { return; }
+    this.voice?.cancel();
+    this.voiceError = '';
     this.getUIContext().getFocusController().clearFocus();
     if (!this.historyError) { this.conversations.set(this.agents[this.agentIndex].id, this.messages); }
     this.agentIndex = index;
@@ -143,7 +173,7 @@ struct Index {
 
   async send(): Promise<void> {
     const input = this.input.trim();
-    if (this.busy || this.historyError.length > 0 || input.length === 0) { return; }
+    if (this.busy || this.voiceState.length > 0 || this.historyError.length > 0 || input.length === 0) { return; }
     this.getUIContext().getFocusController().clearFocus();
     this.busy = true;
     this.stopRequested = false;
@@ -238,10 +268,25 @@ struct Index {
         })
       }
 
-      Column() {
+      Column({ space: 6 }) {
+        if (this.voiceState.length > 0 || this.voiceError.length > 0) {
+          Text(this.voiceError || `${this.voiceState} 再次点击麦克风结束`)
+            .id('voiceStatus').fontSize(12).fontColor(this.voiceError ? '#A64B3D' : '#666B73')
+            .width('100%').padding({ left: 12, right: 12 })
+        }
         Row({ space: 8 }) {
+          Button({ type: ButtonType.Circle }) {
+            if (this.voiceState.length > 0) {
+              Rect().width(12).height(12).radius(2).fill('#A64B3D')
+            } else {
+              Image($r('app.media.microphone')).width(22).height(22)
+            }
+          }.id('voiceInput').width(40).height(44).padding(0)
+            .backgroundColor(Color.Transparent).enabled(!this.busy && this.historyError.length === 0)
+            .accessibilityText(this.voiceState.length > 0 ? '结束语音输入' : '语音输入')
+            .onClick(() => { this.dictate(); })
           TextArea({ text: this.input, placeholder: '发消息…' })
-            .id('chatInput').layoutWeight(1).fontSize(16).fontColor('#222222')
+            .enabled(this.voiceState.length === 0).id('chatInput').layoutWeight(1).fontSize(16).fontColor('#222222')
             .placeholderColor('#878B92').backgroundColor(Color.Transparent)
             .constraintSize({ minHeight: 44, maxHeight: 144 })
             .borderRadius(0).padding({ top: 12, bottom: 12, left: 12, right: 4 })
@@ -264,7 +309,7 @@ struct Index {
             .id('sendMessage').width(44).height(44).padding(0)
             .accessibilityText(this.busy ? '停止生成' : '发送消息')
             .backgroundColor(this.input.trim().length > 0 && !this.busy ? '#222222' : '#E9EBEE')
-            .enabled(this.busy ? !this.stopRequested : this.input.trim().length > 0)
+            .enabled(this.busy ? !this.stopRequested : this.input.trim().length > 0 && this.voiceState.length === 0 && this.historyError.length === 0)
             .onClick(() => { if (this.busy) { this.stop(); } else { this.send(); } })
         }
         .id('messageComposer').alignItems(VerticalAlign.Bottom).padding(6).width('100%')

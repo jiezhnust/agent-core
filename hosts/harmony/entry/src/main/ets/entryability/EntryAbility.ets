@@ -43,6 +43,7 @@ export default class EntryAbility extends UIAbility {
   }
 
   onBackground(): void {
+    this.context.eventHub.emit('voiceBackground');
     // Ability has back to background
     hilog.info(DOMAIN, 'testTag', '%{public}s', 'Ability onBackground');
   }
