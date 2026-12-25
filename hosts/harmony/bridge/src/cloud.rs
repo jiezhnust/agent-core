@@ -28,12 +28,13 @@ impl Chat {
         let budget = ModelBudget::new(&model, 4096, 10)?;
         model.set_output_tokens(budget.output_tokens);
         let mut sessions = SessionManager::default();
-        let id = sessions.create_session("你是一个简洁的中文助手。", Some(budget.input_limit))?;
+        let id = sessions.create_session("你是一个简洁的中文助手。查询当前时间时调用 get_current_time，不要猜测。用户未指定时区时使用 +08:00，并在回答中注明时区。", Some(budget.input_limit))?;
         Ok(Self { model, sessions, id })
     }
 
     fn send(&mut self, input: &str, on_text: &mut dyn FnMut(&str)) -> Result<String, String> {
-        self.sessions.run_stream(self.id, input, &mut self.model, &[], 4, &ContextBudget { max_chars: usize::MAX }, on_text)?;
+        let tools = [crate::tools::get_current_time()];
+        self.sessions.run_stream(self.id, input, &mut self.model, &tools, 4, &ContextBudget { max_chars: usize::MAX }, on_text)?;
         match self.sessions.get_session(self.id).and_then(|s| s.messages.last()) {
             Some(Message::Assistant(text)) => Ok(text.clone()),
             _ => Err("No assistant reply".into()),

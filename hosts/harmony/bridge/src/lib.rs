@@ -2,6 +2,7 @@
 use agent_core::{context::ContextBudget, Message, Model, ModelReply, ModelResponse, SessionManager, Tool};
 use std::ffi::{c_char, c_void, CString};
 mod cloud;
+mod tools;
 
 /// # Safety
 /// Both inputs must be valid NUL-terminated UTF-8 strings for this call.

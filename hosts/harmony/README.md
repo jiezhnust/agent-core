@@ -4,7 +4,11 @@ ArkTS → asynchronous N-API C++ worker → Rust `agent-core` → HTTPS cloud mo
 The UI sends text into one in-memory core session. Both desktop and HarmonyOS use `agent-model-http` for HTTP and SSE; it reuses
 `agent-openai-adapter` to build requests and parse model events.
 It discovers the model capacity once and applies the core token budget.
-Text streams into the UI while it is generated. Mobile tools are not wired yet.
+Text streams into the UI while it is generated. The host provides the read-only
+Rust `get_current_time` tool from `bridge/src/tools.rs`, injected into core's loop.
+It returns an RFC3339 timestamp, explicit timezone and Unix seconds from the phone
+clock. Its text input accepts `UTC` or `+08:00`; the assistant defaults to +08:00
+when the user does not specify a timezone. It cannot control other apps yet.
 Core remains unchanged and has no HarmonyOS dependencies.
 
 ## Build on this Windows workstation
