@@ -112,7 +112,7 @@ impl SessionManager {
 
     pub fn run_stream(
         &mut self, id: SessionId, input: &str, model: &mut impl crate::Model,
-        tools: &[crate::Tool], max_turns: usize, budget: &crate::context::ContextBudget,
+        tools: &mut [crate::Tool], max_turns: usize, budget: &crate::context::ContextBudget,
         on_text: impl FnMut(&str),
     ) -> Result<(), String> {
         self.run_saved(id, input, |session| crate::run_stream(session, model, tools, max_turns, budget, on_text))
@@ -124,11 +124,22 @@ impl SessionManager {
 
     pub fn run_stream_cancellable(
         &mut self, id: SessionId, input: &str, model: &mut impl crate::Model,
-        tools: &[crate::Tool], max_turns: usize, budget: &crate::context::ContextBudget,
+        tools: &mut [crate::Tool], max_turns: usize, budget: &crate::context::ContextBudget,
         cancel: &crate::CancellationToken, on_text: impl FnMut(&str),
     ) -> Result<(), String> {
         cancel.check()?;
         self.run_saved(id, input, |session| crate::run_stream_cancellable(session, model, tools, max_turns, budget, cancel, on_text))
+    }
+
+    /// Load memory in the host; save only original session messages at checkpoints.
+    pub fn run_stream_cancellable_with_memories(
+        &mut self, id: SessionId, input: &str, model: &mut impl crate::Model,
+        tools: &mut [crate::Tool], max_turns: usize, budget: &crate::context::ContextBudget,
+        cancel: &crate::CancellationToken, memories: &[crate::Memory], on_text: impl FnMut(&str),
+    ) -> Result<(), String> {
+        cancel.check()?;
+        self.run_saved(id, input, |session| crate::run_stream_cancellable_with_memories(
+            session, model, tools, max_turns, budget, cancel, memories, on_text))
     }
 
     /// 追加本次输入并复用底层循环。失败时也保留已产生的消息与用量。
@@ -138,7 +149,7 @@ impl SessionManager {
         id: SessionId,
         input: &str,
         model: &mut impl crate::Model,
-        tools: &[crate::Tool],
+        tools: &mut [crate::Tool],
         max_turns: usize,
         budget: &crate::context::ContextBudget,
     ) -> Result<(), String> {
@@ -165,14 +176,14 @@ mod manager_tests {
         let b = manager.create_session("", None).unwrap();
         assert_ne!(a, b);
         let budget = crate::context::ContextBudget { max_chars: 1000 };
-        manager.run(a, "first", &mut Echo, &[], 1, &budget).unwrap();
-        manager.run(a, "second", &mut Echo, &[], 1, &budget).unwrap();
+        manager.run(a, "first", &mut Echo, &mut [], 1, &budget).unwrap();
+        manager.run(a, "second", &mut Echo, &mut [], 1, &budget).unwrap();
         let session = manager.get_session(a).unwrap();
         assert_eq!(session.messages.last(), Some(&Message::Assistant("messages=4".into())));
-        assert_eq!(session.usage.estimate(&session.messages, &[]), 12);
+        assert_eq!(session.usage.estimate(&session.messages, &mut []), 12);
         assert!(manager.get_session(b).unwrap().messages.is_empty());
-        assert!(manager.run(SessionId(999), "missing", &mut Echo, &[], 1, &budget).is_err());
-        assert!(manager.run(b, "kept", &mut Echo, &[], 0, &budget).is_err());
+        assert!(manager.run(SessionId(999), "missing", &mut Echo, &mut [], 1, &budget).is_err());
+        assert!(manager.run(b, "kept", &mut Echo, &mut [], 0, &budget).is_err());
         assert_eq!(manager.get_session(b).unwrap().messages, vec![Message::User("kept".into())]);
     }
 }
@@ -225,7 +236,7 @@ mod store_tests {
                 Ok(ModelReply::FinalAnswer("answer".into()).into())
             }
         }
-        manager.run(id, "hello", &mut Inspect(state.clone()), &[], 1, &budget()).unwrap();
+        manager.run(id, "hello", &mut Inspect(state.clone()), &mut [], 1, &budget()).unwrap();
         let state = state.lock().unwrap();
         assert_eq!(state.snapshots.len(), 2);
         assert_eq!(state.snapshots[0].0, "yangming");
@@ -236,7 +247,7 @@ mod store_tests {
     fn first_save_failure_prevents_model_but_keeps_input() {
         let (mut manager, id, state) = setup(Some(1));
         let mut model = model();
-        assert_eq!(manager.run(id, "hello", &mut model, &[], 1, &budget()).unwrap_err(), "Session save failed: disk unavailable");
+        assert_eq!(manager.run(id, "hello", &mut model, &mut [], 1, &budget()).unwrap_err(), "Session save failed: disk unavailable");
         assert_eq!(model.calls, 0);
         assert_eq!(state.lock().unwrap().snapshots.len(), 1);
         assert_eq!(manager.get_session(id).unwrap().messages.last(), Some(&Message::User("hello".into())));
@@ -244,7 +255,7 @@ mod store_tests {
     #[test]
     fn last_save_failure_reports_error_without_discarding_answer() {
         let (mut manager, id, _) = setup(Some(2));
-        assert!(manager.run(id, "hello", &mut model(), &[], 1, &budget()).unwrap_err().contains("Session save failed"));
+        assert!(manager.run(id, "hello", &mut model(), &mut [], 1, &budget()).unwrap_err().contains("Session save failed"));
         assert_eq!(manager.get_session(id).unwrap().messages.last(), Some(&Message::Assistant("answer".into())));
     }
     #[test]
@@ -252,7 +263,7 @@ mod store_tests {
         for fail_on in [None, Some(2)] {
             let (mut manager, id, state) = setup(fail_on);
             let mut model = model(); model.fail = true;
-            let error = manager.run(id, "hello", &mut model, &[], 1, &budget()).unwrap_err();
+            let error = manager.run(id, "hello", &mut model, &mut [], 1, &budget()).unwrap_err();
             assert!(error.contains("network failed"));
             assert_eq!(error.contains("Session save failed"), fail_on.is_some());
             assert_eq!(state.lock().unwrap().snapshots.len(), 2);
@@ -262,14 +273,14 @@ mod store_tests {
     fn streaming_and_cancellation_use_same_checkpoints() {
         let (mut manager, id, state) = setup(None);
         let mut text = String::new();
-        manager.run_stream(id, "hello", &mut model(), &[], 1, &budget(), |s| text.push_str(s)).unwrap();
+        manager.run_stream(id, "hello", &mut model(), &mut [], 1, &budget(), |s| text.push_str(s)).unwrap();
         assert_eq!(text, "answer");
         let cancel = CancellationToken::default();
         let mut model = model(); model.cancel = Some(cancel.clone());
-        assert_eq!(manager.run_stream_cancellable(id, "cancel", &mut model, &[], 1, &budget(), &cancel, |_| {}).unwrap_err(), CANCELLED);
+        assert_eq!(manager.run_stream_cancellable(id, "cancel", &mut model, &mut [], 1, &budget(), &cancel, |_| {}).unwrap_err(), CANCELLED);
         assert_eq!(state.lock().unwrap().snapshots.len(), 4);
         assert_eq!(manager.get_session(id).unwrap().messages.last(), Some(&Message::User("cancel".into())));
-        assert_eq!(manager.run_stream_cancellable(id, "skip", &mut model, &[], 1, &budget(), &cancel, |_| {}).unwrap_err(), CANCELLED);
+        assert_eq!(manager.run_stream_cancellable(id, "skip", &mut model, &mut [], 1, &budget(), &cancel, |_| {}).unwrap_err(), CANCELLED);
         assert_eq!(state.lock().unwrap().snapshots.len(), 4, "Precancelled runs do not append or save");
     }
     #[test]
@@ -283,8 +294,8 @@ mod store_tests {
         let (mut manager, id, state) = setup(None);
         assert!(manager.create_session_with_key("yangming", "other", None).is_err());
         assert!(manager.create_session_with_key(" ", "other", None).is_err());
-        let tools = [Tool { name:"read", description:"read", execute: |_| Ok("result".into()) }];
-        assert_eq!(manager.run(id, "hello", &mut Call, &tools, 1, &budget()).unwrap_err(), "Model turn limit reached");
+        let mut tools = [Tool { name:"read", description:"read", execute: Box::new(|_: &str| Ok("result".into()))}];
+        assert_eq!(manager.run(id, "hello", &mut Call, &mut tools, 1, &budget()).unwrap_err(), "Model turn limit reached");
         let state = state.lock().unwrap();
         assert_eq!(state.snapshots.len(), 2);
         assert_eq!(state.snapshots[1].1.len(), 4);
@@ -312,8 +323,8 @@ mod restore_tests {
         assert!(manager.restore_session("missing", None).unwrap().is_none());
         let id = manager.restore_session("saved", Some(0)).unwrap().unwrap();
         let session = manager.get_session(id).unwrap();
-        assert_eq!(session.usage.estimate(&session.messages,&[]),1);
-        assert!(session.usage.check(&session.messages,&[]).is_err());
+        assert_eq!(session.usage.estimate(&session.messages,&mut []),1);
+        assert!(session.usage.check(&session.messages,&mut []).is_err());
         assert!(manager.restore_session("saved", None).is_err());
         assert!(manager.restore_session(" ", None).is_err());
         assert_eq!(manager.get_session(id).unwrap().messages, [Message::User("abcd".into())]);

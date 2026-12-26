@@ -6,7 +6,7 @@ use serde_json::{json, Value};
 
 /// 将内部消息转换为非流式请求体。
 pub fn build_request(model: &str, messages: &[Message]) -> Result<String, String> {
-    build_request_with_tools(model, messages, &[])
+    build_request_with_tools(model, messages, &mut [])
 }
 
 /// 工具参数固定为 {"input": "文本"}，在协议边界与核心的文本参数互转。
@@ -210,21 +210,21 @@ mod tests {
         }
 
         let mut model = RecordingModel { requests: Vec::new() };
-        let tools = [Tool {
+        let mut tools = [Tool {
             name: "read_page", description: "Read page",
-            execute: |input| {
+            execute: Box::new(|input: &str| {
                 assert_eq!(input, "current");
                 Ok("Home".into())
-            },
+            }),
         }];
         let messages = vec![
             Message::System("Answer using tool results.".into()),
             Message::User("Read page".into()),
         ];
         let mut session = agent_core::Session::new(messages);
-        agent_core::run(&mut session, &mut model, &tools, 2, &agent_core::context::ContextBudget { max_chars: 10000 }).unwrap();
+        agent_core::run(&mut session, &mut model, &mut tools, 2, &agent_core::context::ContextBudget { max_chars: 10000 }).unwrap();
         session.messages.push(Message::User("What page did you read?".into()));
-        agent_core::run(&mut session, &mut model, &tools, 1, &agent_core::context::ContextBudget { max_chars: 10000 }).unwrap();
+        agent_core::run(&mut session, &mut model, &mut tools, 1, &agent_core::context::ContextBudget { max_chars: 10000 }).unwrap();
 
         assert_eq!(model.requests.len(), 3);
         let follow_up = &model.requests[2];
@@ -247,12 +247,12 @@ mod tests {
         let ModelReply::ToolCalls(mut calls) = reply.reply else { panic!("Expected tool calls") };
         let agent_core::ToolCall { id, name, arguments } = calls.remove(0);
         assert_eq!(arguments, "current");
-        let tools = [Tool { name: "read_page", description: "Read page", execute: |_| Ok("Home".into()) }];
+        let mut tools = [Tool { name: "read_page", description: "Read page", execute: Box::new(|_: &str| Ok("Home".into()))}];
         for result in [Ok("Home".to_owned()), Err("Disconnected".to_owned())] {
             let messages = [Message::User("Read page".into()),
                 Message::ToolCall { id: id.clone(), name: name.clone(), arguments: arguments.clone() },
                 Message::ToolResult { id: id.clone(), name: name.clone(), result: result.clone() }];
-            let request: Value = serde_json::from_str(&build_request_with_tools("demo", &messages, &tools).unwrap()).unwrap();
+            let request: Value = serde_json::from_str(&build_request_with_tools("demo", &messages, &mut tools).unwrap()).unwrap();
             assert_eq!(request["tools"][0]["function"]["parameters"]["required"], json!(["input"]));
             assert_eq!(request["messages"][1]["tool_calls"][0], call());
             assert_eq!(request["messages"][2]["tool_call_id"], "call_read_1");
@@ -289,14 +289,14 @@ mod tests {
                 parse_response(r#"{"choices":[{"finish_reason":"stop","message":{"role":"assistant","content":"Home / Details"}}]}"#)
             }
         }
-        let tools = [
-            Tool { name:"read_page", description:"Read page", execute: |input| { assert_eq!(input,"home"); Ok("Home".into()) } },
-            Tool { name:"read_title", description:"Read title", execute: |input| { assert_eq!(input,"details"); Ok("Details".into()) } },
+        let mut tools = [
+            Tool { name:"read_page", description:"Read page", execute: Box::new(|input: &str| { assert_eq!(input,"home"); Ok("Home".into()) })},
+            Tool { name:"read_title", description:"Read title", execute: Box::new(|input: &str| { assert_eq!(input,"details"); Ok("Details".into()) })},
         ];
         let mut model = BatchModel { requests:0 };
         let mut session = agent_core::Session::new(vec![Message::User("Read both".into())]);
         let mut usages = Vec::new();
-        agent_core::run_with_usage(&mut session, &mut model, &tools, 2,
+        agent_core::run_with_usage(&mut session, &mut model, &mut tools, 2,
             &agent_core::context::ContextBudget { max_chars:10000 }, |usage| usages.push(usage)).unwrap();
         assert_eq!(model.requests, 2);
         assert_eq!(usages, [Some(agent_core::TokenUsage { input_tokens:100, output_tokens:30 }), None]);

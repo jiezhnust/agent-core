@@ -21,14 +21,14 @@ fn main() -> Result<(), String> {
     println!("Input budget: {}, reserved_output={}, margin={}", model_budget.input_limit, model_budget.output_tokens, model_budget.margin);
     let task = env::args().nth(1).unwrap_or_else(||
         "请调用 read_page 读取当前页面，input 填 current。根据工具结果告诉我页面标题和校验码，不要猜测。".to_owned());
-    let tools = [tools::read_page()];
+    let mut tools = [tools::read_page()];
     let mut sessions = SessionManager::default();
     let id = sessions.create_session(
         "你是设备助手。根据工具结果或会话历史回答，不要猜测页面内容。",
         Some(model_budget.input_limit),
     )?;
     let budget = ContextBudget { max_chars: 10000 };
-    sessions.run_stream(id, &task, &mut model, &tools, 4, &budget, |text| {
+    sessions.run_stream(id, &task, &mut model, &mut tools, 4, &budget, |text| {
         use std::io::Write;
         print!("{text}");
         let _ = std::io::stdout().flush();
@@ -37,7 +37,7 @@ fn main() -> Result<(), String> {
     if let Some(Message::Assistant(answer)) = sessions.get_session(id).and_then(|s| s.messages.last()) {
         println!("First answer: {answer}");
     }
-    sessions.run(id, "不要再次调用工具。根据刚才的记录，页面标题和校验码分别是什么？", &mut model, &tools, 4, &budget)?;
+    sessions.run(id, "不要再次调用工具。根据刚才的记录，页面标题和校验码分别是什么？", &mut model, &mut tools, 4, &budget)?;
     let session = sessions.get_session(id).ok_or("Session not found")?;
     for message in &session.messages {
         if let Message::ToolCall { id, name, .. } = message {

@@ -36,7 +36,7 @@ fn main() -> Result<(), String> {
         print!("助手：");
         io::stdout().flush().map_err(|_| "Failed to flush console")?;
         let mut display_error = false;
-        let result = sessions.run_stream(id, input, &mut model, &[], 4, &budget, |text| {
+        let result = sessions.run_stream(id, input, &mut model, &mut [], 4, &budget, |text| {
             print!("{text}");
             if io::stdout().flush().is_err() { display_error = true; }
         });

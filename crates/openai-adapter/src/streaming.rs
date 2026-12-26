@@ -200,10 +200,10 @@ mod batch_tests {
                 Ok(ModelReply::FinalAnswer("done".into()).into())
             }
         }
-        let tools = [Tool { name:"read", description:"Read", execute: |input| Ok(input.into()) }];
+        let mut tools = [Tool { name:"read", description:"Read", execute: Box::new(|input: &str| Ok(input.into()))}];
         let mut session = agent_core::Session::new(vec![Message::User("Read both".into())]);
         let mut model = StreamModel(0);
-        agent_core::run(&mut session, &mut model, &tools, 2, &agent_core::context::ContextBudget { max_chars:10000 }).unwrap();
+        agent_core::run(&mut session, &mut model, &mut tools, 2, &agent_core::context::ContextBudget { max_chars:10000 }).unwrap();
         assert_eq!(model.0, 2);
         assert_eq!(session.messages.last(), Some(&Message::Assistant("done".into())));
     }

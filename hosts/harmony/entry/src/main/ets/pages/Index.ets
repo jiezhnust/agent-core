@@ -1,3 +1,4 @@
+import { router } from '@kit.ArkUI';
 import { chat, cancelChat, listAgents, loadHistory } from 'libagent_bridge.so';
 import { common } from '@kit.AbilityKit';
 import { window, KeyboardAvoidMode } from '@kit.ArkUI';
@@ -147,6 +148,7 @@ struct Index {
       Scroll() {
         Column({ space: 8 }) {
           ForEach(this.agents, (agent: AgentChoice, index: number) => {
+            Row() {
             Button() {
               Row({ space: 12 }) {
                 this.agentPortrait(agent.id, 44)
@@ -156,10 +158,20 @@ struct Index {
                   Text('✓').fontSize(16).fontColor(this.immersive ? '#8C6747' : '#444444')
                 }
               }.width('100%').padding(12)
-            }.id(`sidebar-agent-${agent.id}`).width('100%').borderRadius(16)
+            }.id(`sidebar-agent-${agent.id}`).layoutWeight(1).borderRadius(16)
               .backgroundColor(index === this.agentIndex ? (this.immersive ? '#EBE2D4' : '#F0F1F3') : Color.Transparent)
               .enabled(!this.busy).accessibilityText(`${agent.name}${index === this.agentIndex ? '，当前助手' : ''}`)
               .onClick(() => { this.switchAgent(index); this.showSidebar(false); })
+            Button({ type: ButtonType.Normal }) {
+              Image($r('app.media.agent_info')).width(24).height(24).objectFit(ImageFit.Contain)
+            }.id(`agent-details-${agent.id}`).width(44).height(44).padding(0)
+              .backgroundColor(Color.Transparent)
+              .accessibilityText(`${agent.name}详情`)
+              .onClick(() => {
+                this.showSidebar(false);
+                router.pushUrl({ url: 'pages/AgentDetails', params: { id: agent.id, name: agent.name } });
+              })
+            }.width('100%')
           }, (agent: AgentChoice) => agent.id)
         }.width('100%')
       }.layoutWeight(1).align(Alignment.TopStart).scrollBar(BarState.Off)

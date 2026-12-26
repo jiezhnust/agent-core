@@ -289,7 +289,7 @@ fn remember(store: impl MemoryStore) -> Result<(), String> {
 }
 ```
 
-当前只提供契约与管理器，尚未接入 remember 工具、runner 上下文、手机存储；
+已提供契约、管理器与固定记忆上下文；鸿蒙宿主已实现 remember 工具与独立文件存储；
 也不自动抽取、检索或推断时效。原始会话仍由 SessionStore 保存，不写入该模块。
 
 
@@ -301,6 +301,16 @@ core 按 ID 稳定排序，在开头的 system 指令之后插入一次标记为
 字符和 token 预算均检查包含记忆的完整输入，协议适配层也看到同一份输入。
 
 每次 run 使用一份记忆快照，下次调用加载新快照即可更新或移除；空列表不插入。
-此最小入口暂为同步非流式；尚未连接手机和模型记忆工具。
+同步及可取消流式入口均已支持；鸿蒙宿主按用户轮次加载固定记忆，并提供 remember 工具。
 因固定记忆可能变化，该入口在运行前后重置用量基准（保留预算），
 本次工具循环内仍复用服务端用量；跨次 run 暂重新估算，后续可按记忆版本优化。
+
+
+### 工具执行接口
+
+`ToolHandler::execute(&mut self, arguments)` 是 core 定义的通用执行接口，
+不感知记忆存储等依赖。`Tool` 持有名称、描述和 `Box<dyn ToolHandler>`；
+宿主实现 handler 并注入，函数及有状态闭包也可直接实现该接口。
+runner 和 SessionManager 接收 `&mut [Tool]` 以调用有状态 handler；
+模型及协议适配层仍只借用 `&[Tool]` 读取元数据。
+鸿蒙宿主的 remember handler 通过此接口调用自己的文件存储，core 不感知具体实现。

@@ -27,15 +27,15 @@ impl Model for DemoModel {
 }
 
 fn main() -> Result<(), String> {
-    let tools = [Tool {
+    let mut tools = [Tool {
         name: "read_page",
         description: "Read the current page",
-        execute: |_| Ok("Demo page: Home".to_owned()),
+        execute: Box::new(|_: &str| Ok("Demo page: Home".to_owned())),
     }];
 
     let mut session = Session::new(vec![Message::User("What is on the current page?".into())]);
     let budget = ContextBudget { max_chars: 10000 };
-    run(&mut session, &mut DemoModel, &tools, 4, &budget)?;
+    run(&mut session, &mut DemoModel, &mut tools, 4, &budget)?;
     if let Some(Message::Assistant(answer)) = session.messages.last() {
         println!("Final answer: {answer}");
     }

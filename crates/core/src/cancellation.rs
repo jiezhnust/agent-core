@@ -31,9 +31,9 @@ mod tests {
     fn cancelled_stream_does_not_commit_or_execute_tool() {
         let cancel = CancellationToken::default();
         let mut session = Session::new(vec![Message::User("hi".into())]);
-        let tools = [Tool { name: "danger", description: "must not run", execute: |_| panic!("cancelled tool") }];
+        let mut tools = [Tool { name: "danger", description: "must not run", execute: Box::new(|_: &str| panic!("cancelled tool"))}];
         let mut partial = String::new();
-        let error = crate::run_stream_cancellable(&mut session, &mut CancelModel(cancel.clone()), &tools,
+        let error = crate::run_stream_cancellable(&mut session, &mut CancelModel(cancel.clone()), &mut tools,
             2, &ContextBudget { max_chars: 1000 }, &cancel, |s| partial.push_str(s)).unwrap_err();
         assert_eq!(error, CANCELLED);
         assert_eq!(partial, "partial");
@@ -45,7 +45,7 @@ mod tests {
         let id = manager.create_session("system", None).unwrap();
         let cancel = CancellationToken::default();
         cancel.cancel();
-        let error = manager.run_stream_cancellable(id, "hi", &mut CancelModel(cancel.clone()), &[],
+        let error = manager.run_stream_cancellable(id, "hi", &mut CancelModel(cancel.clone()), &mut [],
             2, &ContextBudget { max_chars: 1000 }, &cancel, |_| {}).unwrap_err();
         assert_eq!(error, CANCELLED);
         assert_eq!(manager.get_session(id).unwrap().messages, [Message::System("system".into())]);
@@ -69,8 +69,8 @@ mod tests {
         let cancel = CancellationToken::default();
         SIGNAL.with(|signal| *signal.borrow_mut() = Some(cancel.clone()));
         let mut session = Session::new(vec![Message::User("hi".into())]);
-        let tools = [Tool { name: "work", description: "work", execute }];
-        assert_eq!(crate::run_stream_cancellable(&mut session, &mut ToolModel, &tools, 2,
+        let mut tools = [Tool { name: "work", description: "work", execute: Box::new(execute) }];
+        assert_eq!(crate::run_stream_cancellable(&mut session, &mut ToolModel, &mut tools, 2,
             &ContextBudget { max_chars: 1000 }, &cancel, |_| {}).unwrap_err(), CANCELLED);
         assert_eq!(session.messages.len(), 3);
         assert!(matches!(&session.messages[2], Message::ToolResult { id, result: Ok(value), .. }

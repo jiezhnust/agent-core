@@ -4,3 +4,5 @@ export const cancelChat: () => void;
 export const listAgents: () => string;
 
 export const loadHistory: (configPath: string, agentId: string) => string;
+
+export const loadMemories: (configPath: string, agentId: string) => string;

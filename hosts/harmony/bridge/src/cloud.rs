@@ -20,6 +20,8 @@ struct Chat {
     model: HttpModel,
     sessions: SessionManager,
     id: SessionId,
+    memory_directory: std::path::PathBuf,
+    agent: String,
 }
 
 impl Chat {
@@ -34,13 +36,16 @@ impl Chat {
             Some(id) => id,
             None => sessions.create_session_with_key(agent, definition["instructions"].as_str().ok_or("Missing instructions")?, Some(budget.input_limit))?,
         };
-        Ok(Self { model, sessions, id })
+        Ok(Self { model, sessions, id,
+            memory_directory: std::path::Path::new(path).parent().ok_or("Invalid config path")?.join("memories"), agent: agent.into() })
     }
 
     fn send(&mut self, input: &str, cancel: &CancellationToken, on_text: &mut dyn FnMut(&str)) -> Result<String, String> {
-        let tools = [crate::tools::get_current_time()];
-        self.sessions.run_stream_cancellable(self.id, input, &mut self.model, &tools, 4,
-            &ContextBudget { max_chars: usize::MAX }, cancel, on_text)?;
+        let mut memory = agent_core::MemoryManager::new(crate::memory::FileMemoryStore::new(self.memory_directory.clone()));
+        let memories = memory.list(&self.agent)?;
+        let mut tools = [crate::tools::get_current_time(), crate::memory::remember(self.memory_directory.clone(), &self.agent)];
+        self.sessions.run_stream_cancellable_with_memories(self.id, input, &mut self.model, &mut tools, 4,
+            &ContextBudget { max_chars: usize::MAX }, cancel, &memories, on_text)?;
         match self.sessions.get_session(self.id).and_then(|s| s.messages.last()) {
             Some(Message::Assistant(text)) => Ok(text.clone()),
             _ => Err("No assistant reply".into()),

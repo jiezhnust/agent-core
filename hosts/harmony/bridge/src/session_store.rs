@@ -38,9 +38,9 @@ fn decode(value: &Value) -> Result<Message, String> {
     })
 }
 #[cfg(not(windows))]
-fn replace(source: &Path, target: &Path) -> std::io::Result<()> { std::fs::rename(source, target) }
+pub(crate) fn replace(source: &Path, target: &Path) -> std::io::Result<()> { std::fs::rename(source, target) }
 #[cfg(windows)]
-fn replace(source: &Path, target: &Path) -> std::io::Result<()> {
+pub(crate) fn replace(source: &Path, target: &Path) -> std::io::Result<()> {
     use std::os::windows::ffi::OsStrExt;
     #[link(name="kernel32")]
     extern "system" { fn MoveFileExW(from: *const u16, to: *const u16, flags:u32) -> i32; }

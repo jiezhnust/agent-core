@@ -6,7 +6,7 @@ pub fn get_current_time() -> Tool {
     Tool {
         name: "get_current_time",
         description: "读取手机当前系统时间，返回 ISO 时间、时区和 Unix 秒数。input 必须为 UTC 或 +08:00（北京时间）。询问当前时间时使用此工具，不要猜测。",
-        execute: current_time,
+        execute: Box::new(current_time),
     }
 }
 
@@ -33,7 +33,7 @@ mod tests {
     fn current_time_matches_clock_and_requested_offset() {
         for (zone, offset) in [("UTC", 0), ("+08:00", 8 * 3600)] {
             let before = OffsetDateTime::now_utc().unix_timestamp();
-            let result = (get_current_time().execute)(zone).unwrap();
+            let result = get_current_time().execute.execute(zone).unwrap();
             let after = OffsetDateTime::now_utc().unix_timestamp();
             let result: serde_json::Value = serde_json::from_str(&result).unwrap();
             let seconds = result["unix_seconds"].as_i64().unwrap();
@@ -42,6 +42,6 @@ mod tests {
             // RFC3339 carries the requested zone without changing the instant.
             assert!(result["timestamp"].as_str().unwrap().ends_with(if offset == 0 { "Z" } else { "+08:00" }));
         }
-        assert!((get_current_time().execute)("local").is_err());
+        assert!(get_current_time().execute.execute("local").is_err());
     }
 }

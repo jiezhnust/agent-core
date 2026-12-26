@@ -6,7 +6,7 @@ use crate::{context, Message, Model, ModelReply, Tool, Session};
 pub fn run(
     session: &mut Session,
     model: &mut impl Model,
-    tools: &[Tool],
+    tools: &mut [Tool],
     max_turns: usize,
     budget: &context::ContextBudget,
 ) -> Result<(), String> {
@@ -17,7 +17,7 @@ pub fn run(
 pub fn run_with_usage(
     session: &mut Session,
     model: &mut impl Model,
-    tools: &[Tool],
+    tools: &mut [Tool],
     max_turns: usize,
     budget: &context::ContextBudget,
     mut on_usage: impl FnMut(Option<crate::TokenUsage>),
@@ -30,33 +30,33 @@ pub fn run_with_usage(
 pub fn run_with_context(
     session: &mut Session,
     model: &mut impl Model,
-    tools: &[Tool],
+    tools: &mut [Tool],
     max_turns: usize,
     budget: &context::ContextBudget,
     mut on_usage: impl FnMut(u64, Option<crate::TokenUsage>),
 ) -> Result<(), String> {
-    run_loop(session, model, tools, max_turns, budget, &mut on_usage, None, &crate::CancellationToken::default(), &[])
+    run_loop(session, model, tools, max_turns, budget, &mut on_usage, None, &crate::CancellationToken::default(), &mut [])
 }
 
 pub fn run_stream(
-    session: &mut Session, model: &mut impl Model, tools: &[Tool], max_turns: usize,
+    session: &mut Session, model: &mut impl Model, tools: &mut [Tool], max_turns: usize,
     budget: &context::ContextBudget, mut on_text: impl FnMut(&str),
 ) -> Result<(), String> {
     run_stream_cancellable(session, model, tools, max_turns, budget, &crate::CancellationToken::default(), &mut on_text)
 }
 
 pub fn run_stream_cancellable(
-    session: &mut Session, model: &mut impl Model, tools: &[Tool], max_turns: usize,
+    session: &mut Session, model: &mut impl Model, tools: &mut [Tool], max_turns: usize,
     budget: &context::ContextBudget, cancel: &crate::CancellationToken, mut on_text: impl FnMut(&str),
 ) -> Result<(), String> {
-    run_loop(session, model, tools, max_turns, budget, &mut |_, _| {}, Some(&mut on_text), cancel, &[])
+    run_loop(session, model, tools, max_turns, budget, &mut |_, _| {}, Some(&mut on_text), cancel, &mut [])
 }
 
 /// Host loads pinned facts from MemoryStore and supplies a snapshot for this run.
 /// Reset usage at boundaries: the prior request may have had different memories.
 /// Within a tool loop, usage still uses server measurements plus new messages.
 pub fn run_with_memories(
-    session: &mut Session, model: &mut impl Model, tools: &[Tool], max_turns: usize,
+    session: &mut Session, model: &mut impl Model, tools: &mut [Tool], max_turns: usize,
     budget: &context::ContextBudget, memories: &[crate::Memory],
 ) -> Result<(), String> {
     session.usage.reset();
@@ -66,8 +66,21 @@ pub fn run_with_memories(
     result
 }
 
+/// Streaming equivalent of run_with_memories, retaining cancellation support.
+pub fn run_stream_cancellable_with_memories(
+    session: &mut Session, model: &mut impl Model, tools: &mut [Tool], max_turns: usize,
+    budget: &context::ContextBudget, cancel: &crate::CancellationToken,
+    memories: &[crate::Memory], mut on_text: impl FnMut(&str),
+) -> Result<(), String> {
+    session.usage.reset();
+    let result = run_loop(session, model, tools, max_turns, budget,
+        &mut |_, _| {}, Some(&mut on_text), cancel, memories);
+    session.usage.reset();
+    result
+}
+
 fn run_loop(
-    session: &mut Session, model: &mut impl Model, tools: &[Tool], max_turns: usize,
+    session: &mut Session, model: &mut impl Model, tools: &mut [Tool], max_turns: usize,
     budget: &context::ContextBudget, on_usage: &mut dyn FnMut(u64, Option<crate::TokenUsage>),
     mut on_text: Option<&mut dyn FnMut(&str)>,
     cancel: &crate::CancellationToken,
@@ -112,8 +125,8 @@ fn run_loop(
                 for call in calls {
                     let result = match cancel.check() {
                         Err(error) => Err(error),
-                        Ok(()) => match tools.iter().find(|tool| tool.name == call.name) {
-                            Some(tool) => (tool.execute)(&call.arguments),
+                        Ok(()) => match tools.iter_mut().find(|tool| tool.name == call.name) {
+                            Some(tool) => tool.execute.execute(&call.arguments),
                             None => Err(format!("Unknown tool: {}", call.name)),
                         },
                     };
@@ -146,7 +159,7 @@ mod tests {
         }
         let mut session = Session::new(vec![Message::User("test".into())]);
         let mut usages = Vec::new();
-        assert!(run_with_usage(&mut session, &mut UsageModel, &[], 1, &context::ContextBudget { max_chars: 1000 }, |u| usages.push(u)).is_err());
+        assert!(run_with_usage(&mut session, &mut UsageModel, &mut [], 1, &context::ContextBudget { max_chars: 1000 }, |u| usages.push(u)).is_err());
         assert_eq!(usages, vec![Some(TokenUsage { input_tokens: 20, output_tokens: 5 })]);
     }
 
@@ -162,14 +175,14 @@ mod tests {
             }
         }
         let mut session = Session::new(vec![Message::User("test".into())]);
-        let tools = [Tool { name: "read", description: "read", execute: |_| Ok("abcdefgh".into()) }];
+        let mut tools = [Tool { name: "read", description: "read", execute: Box::new(|_: &str| Ok("abcdefgh".into()))}];
         let budget = context::ContextBudget { max_chars: 1000 };
 
         let mut predictions = Vec::new();
-        run_with_context(&mut session, &mut UsageModel, &tools, 2, &budget, |p, _| predictions.push(p)).unwrap();
+        run_with_context(&mut session, &mut UsageModel, &mut tools, 2, &budget, |p, _| predictions.push(p)).unwrap();
         assert_eq!(predictions, vec![3, 114]);
         session.messages.push(Message::User("next".into()));
-        run_with_context(&mut session, &mut UsageModel, &tools, 1, &budget, |p, _| predictions.push(p)).unwrap();
+        run_with_context(&mut session, &mut UsageModel, &mut tools, 1, &budget, |p, _| predictions.push(p)).unwrap();
         assert_eq!(predictions.last(), Some(&111));
     }
 
@@ -186,18 +199,18 @@ mod tests {
         session.usage.record(Some(TokenUsage { input_tokens: 100, output_tokens: 10 }), 1);
         session.messages.push(Message::User("next".into()));
         session.usage.set_input_budget(Some(110));
-        let error = run_with_context(&mut session, &mut MustNotCall, &[], 1,
+        let error = run_with_context(&mut session, &mut MustNotCall, &mut [], 1,
             &context::ContextBudget { max_chars: 1000 }, |_, _| panic!("No response callback expected")).unwrap_err();
         assert_eq!(error, "Estimated input token budget exceeded: 111 > 110");
         assert_eq!(session.messages, vec![Message::User("test".into()), Message::User("next".into())]);
-        assert_eq!(session.usage.estimate(&session.messages, &[]), 111);
+        assert_eq!(session.usage.estimate(&session.messages, &mut []), 111);
         session.usage.set_input_budget(Some(111));
-        assert_eq!(session.usage.check(&session.messages, &[]).unwrap(), 111);
+        assert_eq!(session.usage.check(&session.messages, &mut []).unwrap(), 111);
         session.usage.reset(); // 清除基准，不清除预算。
         session.usage.set_input_budget(Some(0));
-        assert!(session.usage.check(&session.messages, &[]).is_err());
+        assert!(session.usage.check(&session.messages, &mut []).is_err());
         session.usage.set_input_budget(None);
-        assert!(session.usage.check(&session.messages, &[]).is_ok());
+        assert!(session.usage.check(&session.messages, &mut []).is_ok());
     }
 
     struct TestModel {
@@ -235,14 +248,14 @@ mod tests {
     }
 
     fn tool() -> Tool {
-        Tool { name: "read_page", description: "Read current page", execute: read_page }
+        Tool { name: "read_page", description: "Read current page", execute: Box::new(read_page)}
     }
 
     #[test]
     fn tool_result_returns_to_model_before_final_answer() {
         let mut model = TestModel { tool_name: "read_page", expected_result: Ok("Home".to_owned()) };
         let mut session = Session::new(vec![Message::User("Inspect current page".into())]);
-        run(&mut session, &mut model, &[tool()], 2, &crate::context::ContextBudget { max_chars: 10000 }).unwrap();
+        run(&mut session, &mut model, &mut [tool()], 2, &crate::context::ContextBudget { max_chars: 10000 }).unwrap();
         assert_eq!(session.messages.last(), Some(&Message::Assistant("Done".to_owned())));
     }
 
@@ -252,22 +265,22 @@ mod tests {
             tool_name: "missing", expected_result: Err("Unknown tool: missing".to_owned()),
         };
         let mut session = Session::new(vec![Message::User("Inspect current page".into())]);
-        assert!(run(&mut session, &mut model, &[tool()], 2, &crate::context::ContextBudget { max_chars: 10000 }).is_ok());
+        assert!(run(&mut session, &mut model, &mut [tool()], 2, &crate::context::ContextBudget { max_chars: 10000 }).is_ok());
     }
 
     #[test]
     fn failed_tool_is_reported_to_model() {
         let mut model = TestModel { tool_name: "read_page", expected_result: Err("Disconnected".to_owned()) };
-        let failed_tool = Tool { execute: |_| Err("Disconnected".to_owned()), ..tool() };
+        let failed_tool = Tool { execute: Box::new(|_: &str| Err("Disconnected".to_owned())), ..tool() };
         let mut session = Session::new(vec![Message::User("Inspect current page".into())]);
-        assert!(run(&mut session, &mut model, &[failed_tool], 2, &crate::context::ContextBudget { max_chars: 10000 }).is_ok());
+        assert!(run(&mut session, &mut model, &mut [failed_tool], 2, &crate::context::ContextBudget { max_chars: 10000 }).is_ok());
     }
 
     #[test]
     fn turn_limit_stops_the_loop() {
         let mut model = TestModel { tool_name: "read_page", expected_result: Ok("Home".to_owned()) };
         let mut session = Session::new(vec![Message::User("Inspect current page".into())]);
-        assert_eq!(run(&mut session, &mut model, &[tool()], 1, &crate::context::ContextBudget { max_chars: 10000 }).unwrap_err(), "Model turn limit reached");
+        assert_eq!(run(&mut session, &mut model, &mut [tool()], 1, &crate::context::ContextBudget { max_chars: 10000 }).unwrap_err(), "Model turn limit reached");
         assert_eq!(session.messages.len(), 3); // 已执行的工具记录不因达到上限丢失。
     }
 
@@ -281,7 +294,7 @@ mod tests {
         }
         let mut session = Session::new(vec![Message::User("你好".into())]);
         let budget = context::ContextBudget { max_chars: 1 };
-        let error = run(&mut session, &mut MustNotRun, &[], 1, &budget).unwrap_err();
+        let error = run(&mut session, &mut MustNotRun, &mut [], 1, &budget).unwrap_err();
         assert_eq!(error, "Context character budget exceeded: 2 > 1");
         assert_eq!(session.messages, vec![Message::User("你好".into())]);
     }
@@ -291,7 +304,7 @@ mod tests {
         let mut session = Session::new(vec![Message::User("Inspect current page".into())]);
         let budget = context::ContextBudget { max_chars: "Inspect current page".chars().count() };
         let mut model = TestModel { tool_name: "read_page", expected_result: Ok("Home".into()) };
-        let error = run(&mut session, &mut model, &[tool()], 2, &budget).unwrap_err();
+        let error = run(&mut session, &mut model, &mut [tool()], 2, &budget).unwrap_err();
         assert!(error.starts_with("Context character budget exceeded:"));
         assert_eq!(session.messages.len(), 3);
         assert!(matches!(&session.messages[2], Message::ToolResult { result: Ok(text), .. } if text == "Home"));
@@ -317,9 +330,9 @@ mod tests {
         }
         let mut session = Session::new(vec![Message::User("Inspect current page".into())]);
         let mut model = TestModel { tool_name: "read_page", expected_result: Ok("Home".into()) };
-        run(&mut session, &mut model, &[tool()], 2, &crate::context::ContextBudget { max_chars: 10000 }).unwrap();
+        run(&mut session, &mut model, &mut [tool()], 2, &crate::context::ContextBudget { max_chars: 10000 }).unwrap();
         session.messages.push(Message::User("What page did you read?".into()));
-        run(&mut session, &mut FollowUpModel, &[], 1, &crate::context::ContextBudget { max_chars: 10000 }).unwrap();
+        run(&mut session, &mut FollowUpModel, &mut [], 1, &crate::context::ContextBudget { max_chars: 10000 }).unwrap();
         assert_eq!(session.messages.len(), 6);
         assert_eq!(session.messages.last(), Some(&Message::Assistant("Home".into())));
     }
@@ -348,12 +361,12 @@ mod stream_tests {
         let mut session = Session::new(vec![Message::User("hi".into())]);
         let budget = context::ContextBudget { max_chars: 1000 };
         let mut deltas = Vec::new();
-        run_stream(&mut session, &mut StreamingModel { fail: false }, &[], 1, &budget, |s| deltas.push(s.to_owned())).unwrap();
+        run_stream(&mut session, &mut StreamingModel { fail: false }, &mut [], 1, &budget, |s| deltas.push(s.to_owned())).unwrap();
         assert_eq!(deltas, ["hello", " world"]);
         assert_eq!(session.messages.last(), Some(&Message::Assistant("hello world".into())));
-        assert_eq!(session.usage.estimate(&session.messages, &[]), 12);
+        assert_eq!(session.usage.estimate(&session.messages, &mut []), 12);
         let before = format!("{:?}", session.messages);
-        assert!(run_stream(&mut session, &mut StreamingModel { fail: true }, &[], 1, &budget, |_| {}).is_err());
+        assert!(run_stream(&mut session, &mut StreamingModel { fail: true }, &mut [], 1, &budget, |_| {}).is_err());
         assert_eq!(format!("{:?}", session.messages), before);
     }
 }
@@ -384,11 +397,11 @@ mod batch_tests {
 
     #[test]
     fn batch_results_reach_next_model_even_when_first_tool_fails() {
-        let tools = [Tool { name: "work", description: "test", execute: |input|
-            if input == "a" { Err("failed".into()) } else { Ok(input.into()) } }];
+        let mut tools = [Tool { name: "work", description: "test", execute: Box::new(|input: &str|
+            if input == "a" { Err("failed".into()) } else { Ok(input.into()) })}];
         let mut session = session();
         let mut notifications = 0;
-        run_with_usage(&mut session, &mut model(vec!["a", "b"]), &tools, 2,
+        run_with_usage(&mut session, &mut model(vec!["a", "b"]), &mut tools, 2,
             &context::ContextBudget { max_chars: 1000 }, |_| notifications += 1).unwrap();
         assert_eq!(notifications, 2, "Usage is reported once per model response");
         assert_eq!(session.messages.last(), Some(&Message::Assistant("done".into())));
@@ -396,10 +409,10 @@ mod batch_tests {
 
     #[test]
     fn invalid_batch_is_rejected_before_recording_or_execution() {
-        let tools = [Tool { name: "work", description: "test", execute: |_| panic!("must not execute") }];
+        let mut tools = [Tool { name: "work", description: "test", execute: Box::new(|_: &str| panic!("must not execute"))}];
         for ids in [vec![], vec![""], vec!["a", "a"]] {
             let mut session = session();
-            assert_eq!(run(&mut session, &mut model(ids), &tools, 1,
+            assert_eq!(run(&mut session, &mut model(ids), &mut tools, 1,
                 &context::ContextBudget { max_chars: 1000 }).unwrap_err(), "Invalid tool call batch");
             assert_eq!(session.messages.len(), 1);
         }
@@ -415,10 +428,10 @@ mod batch_tests {
         }
         let cancel = CancellationToken::default();
         SIGNAL.with(|signal| *signal.borrow_mut() = Some(cancel.clone()));
-        let tools = [Tool { name: "work", description: "test", execute }];
+        let mut tools = [Tool { name: "work", description: "test", execute: Box::new(execute) }];
         let mut session = session();
         let mut model = model(vec!["a", "b"]);
-        assert_eq!(run_stream_cancellable(&mut session, &mut model, &tools, 2,
+        assert_eq!(run_stream_cancellable(&mut session, &mut model, &mut tools, 2,
             &context::ContextBudget { max_chars: 1000 }, &cancel, |_| {}).unwrap_err(), CANCELLED);
         assert_eq!(model.requests, 1);
         assert_eq!(session.messages.len(), 5);
@@ -448,10 +461,10 @@ mod memory_tests {
         let mut session = Session::new(vec![Message::System("mentor".into()), Message::User("hello".into())]);
         let mut memories = vec![Memory { id: "preference".into(), content: "short advice".into() }];
         let budget = context::ContextBudget { max_chars: 1000 };
-        run_with_memories(&mut session, &mut Inspect { expected: "short advice", calls: 0 }, &[], 1, &budget, &memories).unwrap();
+        run_with_memories(&mut session, &mut Inspect { expected: "short advice", calls: 0 }, &mut [], 1, &budget, &memories).unwrap();
         memories[0].content = "detailed advice".into();
         session.messages.push(Message::User("again".into()));
-        run_with_memories(&mut session, &mut Inspect { expected: "detailed advice", calls: 0 }, &[], 1, &budget, &memories).unwrap();
+        run_with_memories(&mut session, &mut Inspect { expected: "detailed advice", calls: 0 }, &mut [], 1, &budget, &memories).unwrap();
         assert_eq!(session.messages.len(), 5);
         assert!(!session.messages.iter().any(|m| matches!(m, Message::User(t) if t.contains("memory reference"))));
     }
@@ -461,11 +474,11 @@ mod memory_tests {
         let mut session = Session::new(vec![Message::System("mentor".into()), Message::User("hello".into())]);
         let memories = [Memory { id: "fact".into(), content: "x".repeat(200) }];
         let mut model = Inspect { expected: "unused", calls: 0 };
-        let error = run_with_memories(&mut session, &mut model, &[], 1,
+        let error = run_with_memories(&mut session, &mut model, &mut [], 1,
             &context::ContextBudget { max_chars: 50 }, &memories).unwrap_err();
         assert!(error.contains("character budget"));
         session.usage.set_input_budget(Some(20));
-        let error = run_with_memories(&mut session, &mut model, &[], 1,
+        let error = run_with_memories(&mut session, &mut model, &mut [], 1,
             &context::ContextBudget { max_chars: 1000 }, &memories).unwrap_err();
         assert!(error.contains("token budget"));
         assert_eq!(model.calls, 0);

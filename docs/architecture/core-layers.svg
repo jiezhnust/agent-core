@@ -48,7 +48,7 @@
 <rect x="870" y="350" width="230" height="145" rx="10" class="box"/>
 <text x="985" y="370" class="label">工具定义</text>
 <text x="985" y="389" class="note">执行动作</text>
-<text x="985" y="420" class="body">名称 · 描述</text><text x="985" y="451" class="body">执行函数</text><text x="985" y="478" class="note">Tool · struct</text>
+<text x="985" y="420" class="body">名称 · 描述</text><text x="985" y="451" class="body">执行接口</text><text x="985" y="478" class="note">Tool + ToolHandler</text>
 </g>
 <path d="M600 310H725V350" class="line"/>
 <text x="725" y="337" class="note" dx="42">宿主传入</text>
@@ -58,11 +58,11 @@
 <rect x="620" y="397" width="210" height="22" rx="5" class="box"/><text x="725" y="413" class="body">记忆管理</text>
 <rect x="620" y="421" width="210" height="30" rx="5" class="box"/><text x="725" y="441" class="body">保存 · 列表 · 删除</text>
 <rect x="620" y="457" width="210" height="29" rx="5" class="iface"/><text x="725" y="477" class="body">存储接口</text>
-<text x="725" y="575" class="note">固定记忆 · 同步入口</text>
+<text x="725" y="575" class="note">固定记忆 · 每轮载入</text>
 <rect x="610" y="605" width="230" height="100" rx="10" class="box" style="stroke-dasharray:6 4"/>
-<text x="725" y="635" class="label">记忆存储</text><text x="725" y="663" class="note">宿主实现 · 待接入</text>
+<text x="725" y="635" class="label">记忆存储</text><text x="725" y="663" class="note">鸿蒙实现 · 独立文件</text>
 <path d="M725 605V486" class="realize"/><text x="756" y="596" class="note">契约</text>
-<text x="600" y="529" class="note">会话保存历史；记忆保存事实与偏好；上下文组装当前请求。固定记忆已接入同步运行入口。</text>
+<text x="600" y="529" class="note">会话保存历史；记忆保存事实与偏好；上下文组装当前请求。固定记忆已接入同步与流式入口。</text>
 <rect x="90" y="605" width="230" height="100" rx="10" class="box" style="stroke-dasharray:6 4"/>
 <text x="205" y="635" class="label">文件存储</text>
 <text x="205" y="663" class="body">JSON · 鸿蒙端</text>

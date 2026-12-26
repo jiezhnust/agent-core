@@ -173,3 +173,39 @@ Verified on Pura 70 after signed build/install: cold launch selects Yangming; sw
 The mentor composer uses light paper (#FCFAF6), a subtle warm-gray outline,
 and an ink microphone/send control instead of the previous beige palette.
 Verified on Pura 70 after signed build/install: empty and focused typed composer states; test draft cleared without sending. Screenshots: build-logs/composer-paper.png and build-logs/composer-paper-active.png.
+
+
+## Phone memory tool
+
+The Rust phone host implements `remember`, backed by a separate private
+`files/memories/{agent}.json` version-1 file. The tool input is a JSON string
+containing `id` and `content`; a stable ID updates the same fact. Scope comes
+from the selected agent, never from model arguments. Writes flush and atomically
+replace the file; parse/I/O failures are returned as tool errors. Maximum 64
+memories per agent, 2000 characters per fact, IDs restricted to 64 ASCII
+letters/digits/underscores/hyphens. No credentials are stored here.
+
+Each user turn loads a memory snapshot through `MemoryManager`, then calls the
+streaming, cancellable core entry point. The snapshot is included in budget
+checks and model input, not saved conversation messages. A newly saved memory
+is picked up on the next user turn; the current run receives its tool result.
+The tool description instructs the model to save explicit durable preferences,
+avoid turning temporary emotions into traits, and acknowledge only successful
+writes. Session history and memory files remain separate. A read-only memory browser is available from each sidebar agent’s details button.
+No forget tool, automatic extraction or cross-agent sharing is included yet.
+
+Verified on Pura 70: the live model requested remember, diagnostics recorded a successful tool result, and the private memory JSON contained the fictional test marker. After force-stop/relaunch the model recalled it. Fresh-session memory-only loading is covered by the host automated test; the live recall alone also had conversation history available. The temporary test record was removed afterward. Workspace tests passed; signed debug build/install succeeded (exit 0).
+
+
+## Agent details and memory viewer
+
+The sidebar separates switching (avatar/name area) from details (44 vp info
+button). Info opens `AgentDetails` without changing the selected chat agent;
+its memory row opens the separate `AgentMemory` route. Both have normal Back
+navigation. The memory page calls `loadMemories` through N-API into Rust
+`MemoryManager::list`, without model requests or writes. It reloads on page show,
+shows an empty state for no records, and an error/retry state for storage errors.
+Agent name, portrait and memory scope come from the row whose info button was
+tapped. Chat UI, draft and per-agent conversation remain intact.
+
+Verified on Pura 70 after signed build/install: sidebar info opens agent details; the separate Yangming memory page displays the saved name; the general assistant shows the empty state without leaking Yangming memories. Back navigation returns to the original Yangming chat after inspecting either agent. Screenshot: build-logs/memory-page.png.

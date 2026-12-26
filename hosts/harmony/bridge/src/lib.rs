@@ -5,6 +5,7 @@ mod cloud;
 mod agents;
 mod session_store;
 mod tools;
+mod memory;
 
 /// The caller owns this one-shot handle until its worker and callbacks finish.
 #[no_mangle]
@@ -102,6 +103,23 @@ pub unsafe extern "C" fn agent_history(path: *const c_char, agent: *const c_char
     CString::new(result.unwrap_or_else(|error| serde_json::json!({"ok":false,"error":error}).to_string())).expect("JSON escapes NUL").into_raw()
 }
 
+/// Read-only memory view. Inputs must be valid UTF-8 C strings.
+#[no_mangle]
+pub unsafe extern "C" fn agent_memories(path: *const c_char, agent: *const c_char) -> *mut c_char {
+    let result = (|| {
+        if path.is_null() || agent.is_null() { return Err("Null input".to_owned()); }
+        let path = std::ffi::CStr::from_ptr(path).to_str().map_err(|_| "Invalid path")?;
+        let agent = std::ffi::CStr::from_ptr(agent).to_str().map_err(|_| "Invalid agent")?;
+        let directory = std::path::Path::new(path).parent().ok_or("Invalid config path")?.join("memories");
+        let mut manager = agent_core::MemoryManager::new(memory::FileMemoryStore::new(directory));
+        let records = manager.list(agent)?;
+        Ok(serde_json::json!({"ok":true,"memories":records.iter().map(|m|
+            serde_json::json!({"id":m.id,"content":m.content})).collect::<Vec<_>>()}).to_string())
+    })();
+    CString::new(result.unwrap_or_else(|error| serde_json::json!({"ok":false,"error":error}).to_string()))
+        .expect("JSON escapes NUL").into_raw()
+}
+
 struct TestModel;
 impl Model for TestModel {
     fn reply(&mut self, messages: &[Message], _: &[Tool]) -> Result<ModelResponse, String> {
@@ -115,7 +133,7 @@ fn check_core() -> Result<String, String> {
     let id = sessions.create_session("Native bridge test", None)?;
     let budget = ContextBudget { max_chars: 4096 };
     for input in ["first", "second"] {
-        sessions.run(id, input, &mut TestModel, &[], 1, &budget)?;
+        sessions.run(id, input, &mut TestModel, &mut [], 1, &budget)?;
     }
     match sessions.get_session(id).and_then(|session| session.messages.last()) {
         Some(Message::Assistant(text)) => Ok(text.clone()),

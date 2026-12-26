@@ -5,7 +5,7 @@ pub fn read_page() -> Tool {
     Tool {
         name: "read_page",
         description: "读取当前模拟页面，input 必须为 current，返回标题和校验码。",
-        execute: read_current_page,
+        execute: Box::new(read_current_page),
     }
 }
 
