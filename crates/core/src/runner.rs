@@ -86,15 +86,37 @@ fn run_loop(
     cancel: &crate::CancellationToken,
     memories: &[crate::Memory],
 ) -> Result<(), String> {
-    let Session { messages, usage: context } = session;
+    let Session { messages, usage: context, compaction } = session;
     for _ in 0..max_turns {
         cancel.check()?;
-        let request = if memories.is_empty() { None }
-            else { Some(context::with_memories(messages, memories)) };
-        let input = context::assemble(request.as_deref().unwrap_or(messages), tools);
-        let memory_messages = usize::from(!memories.is_empty());
-        budget.check(input.messages)?;
-        let predicted = context.check_request(model, input.messages, input.tools)?;
+        if compaction.is_some() { context.reset(); }
+        let history = context::assembled_history(messages, compaction.as_ref())?;
+        let request = context::with_memories(&history, memories);
+        let input = context::assemble(&request, tools);
+        let predicted = budget.check(input.messages)
+            .and_then(|_| context.check_request(model, input.messages, input.tools));
+        let predicted = match predicted {
+            Ok(predicted) => predicted,
+            Err(error) if error.starts_with("Context character budget exceeded:")
+                || error.starts_with("Estimated input token budget exceeded:") => {
+                let candidate = match context::compact_with_model(messages, compaction.as_ref(), model, context, budget, cancel) {
+                    Ok(candidate) => candidate,
+                    Err(reason) if reason == "No completed older turn to compact" => return Err(error),
+                    Err(reason) => return Err(reason),
+                };
+                let reduced = context::assembled_history(messages, Some(&candidate))?;
+                let reduced = context::with_memories(&reduced, memories);
+                let mut estimate = context::ContextUsage::default();
+                estimate.set_input_budget(context.input_budget());
+                budget.check(&reduced)?;
+                estimate.check_request(model, &reduced, tools)?;
+                *compaction = Some(candidate);
+                context.reset();
+                continue; // Summary generation consumed one model turn.
+            }
+            Err(error) => return Err(error),
+        };
+        let input_count = input.messages.len();
         let response = match on_text.as_deref_mut() {
             Some(callback) => model.stream_cancellable(input.messages, input.tools, cancel, callback)?,
             None => model.reply(input.messages, input.tools)?,
@@ -104,7 +126,7 @@ fn run_loop(
         match response.reply {
             ModelReply::FinalAnswer(answer) => {
                 messages.push(Message::Assistant(answer));
-                context.record(usage, messages.len() + memory_messages);
+                context.record(usage, input_count + 1);
                 on_usage(predicted, usage);
                 return Ok(());
             }
@@ -120,7 +142,7 @@ fn run_loop(
                         id: call.id.clone(), name: call.name.clone(), arguments: call.arguments.clone(),
                     });
                 }
-                context.record(usage, messages.len() + memory_messages);
+                context.record(usage, input_count + calls.len());
                 on_usage(predicted, usage);
                 for call in calls {
                     let result = match cancel.check() {

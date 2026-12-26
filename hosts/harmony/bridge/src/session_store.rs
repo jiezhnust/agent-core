@@ -53,7 +53,8 @@ impl SessionStore for FileSessionStore {
         let path = self.path(key)?;
         std::fs::create_dir_all(&self.directory).map_err(|e| e.to_string())?;
         let temporary = path.with_extension("json.tmp");
-        let body = json!({"version":1,"messages":session.messages.iter().map(encode).collect::<Vec<_>>()});
+        let compaction = session.compaction.as_ref().map(|c| json!({"summary":c.summary,"covered":c.covered}));
+        let body = json!({"version":1,"messages":session.messages.iter().map(encode).collect::<Vec<_>>(),"compaction":compaction});
         let mut file = std::fs::File::create(&temporary).map_err(|e| e.to_string())?;
         file.write_all(body.to_string().as_bytes()).and_then(|_| file.sync_all()).map_err(|e| e.to_string())?;
         drop(file);
@@ -69,7 +70,17 @@ impl SessionStore for FileSessionStore {
         if value["version"] != 1 { return Err("Unsupported session version".into()); }
         let messages = value["messages"].as_array().ok_or("Missing session messages")?
             .iter().map(decode).collect::<Result<Vec<_>,_>>()?;
-        Ok(Some(Session::new(messages)))
+        let mut session = Session::new(messages);
+        if let Some(value) = value.get("compaction").filter(|v| !v.is_null()) {
+            let covered = value["covered"].as_u64().ok_or("Invalid compaction cutoff")?;
+            let compact = agent_core::context::Compaction {
+                summary:value["summary"].as_str().ok_or("Invalid summary")?.into(),
+                covered:usize::try_from(covered).map_err(|_| "Invalid compaction cutoff")?,
+            };
+            agent_core::context::validate_compaction(&session.messages, &compact)?;
+            session.compaction = Some(compact);
+        }
+        Ok(Some(session))
     }
 }
 
@@ -112,7 +123,9 @@ mod tests {
         store.save("yangming", &session).unwrap();
         assert_eq!(store.load("yangming").unwrap().unwrap().messages, session.messages);
         session.messages.push(Message::User("next".into()));
+        session.compaction = Some(agent_core::context::Compaction { summary:"Earlier conversation".into(), covered:session.messages.len()-1 });
         store.save("yangming", &session).unwrap();
+        assert_eq!(store.load("yangming").unwrap().unwrap().compaction, session.compaction);
         assert_eq!(store.load("yangming").unwrap().unwrap().messages, session.messages);
         assert!(!directory.0.join("yangming.json.tmp").exists());
     }

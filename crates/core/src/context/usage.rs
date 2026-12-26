@@ -32,6 +32,8 @@ impl ContextUsage {
         self.budget.check(predicted)
     }
 
+    pub(crate) fn input_budget(&self) -> Option<u64> { self.budget.input_limit }
+
     pub fn reset(&mut self) { self.anchor = None; }
 
     /// 在助手回复追加后、工具执行前调用；缺失用量时清除旧基准。

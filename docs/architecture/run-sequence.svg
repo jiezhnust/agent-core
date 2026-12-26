@@ -1,0 +1,53 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1440" height="1460" viewBox="0 0 1440 1460" role="img" aria-labelledby="title desc">
+<title id="title">Agent run sequence</title><desc id="desc">Session checkpoints, context assembly, model and tool loop, optional compaction, and persistence.</desc>
+<defs><marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M 0 0 L 10 5 L 0 10 z" fill="#506680"/></marker></defs>
+<style>text{font-family:Arial,'Microsoft YaHei',sans-serif;fill:#24364b} .label{font-size:14px} .head{font-size:16px;font-weight:600} .note{font-size:14px;fill:#697b90} .line{stroke:#506680;stroke-width:1.5;marker-end:url(#arrow)} .reply{stroke-dasharray:5 4}</style>
+<rect width="1440" height="1460" rx="16" fill="#fff"/>
+<text x="36" y="38" font-size="24" font-weight="600">Agent run sequence</text>
+<text x="36" y="65" class="note">Runner coordinates · Context assembles · Session owns state · Host injects implementations</text>
+
+<rect x="12" y="90" width="156" height="44" rx="8" fill="#edf3fc" stroke="#bbcbe0"/><text x="90" y="118" text-anchor="middle" class="head">Host</text>
+<line x1="90" y1="134" x2="90" y2="1390" stroke="#cbd5e1" stroke-dasharray="5 6"/>
+<rect x="192" y="90" width="156" height="44" rx="8" fill="#edf3fc" stroke="#bbcbe0"/><text x="270" y="118" text-anchor="middle" class="head">SessionManager</text>
+<line x1="270" y1="134" x2="270" y2="1390" stroke="#cbd5e1" stroke-dasharray="5 6"/>
+<rect x="372" y="90" width="156" height="44" rx="8" fill="#edf3fc" stroke="#bbcbe0"/><text x="450" y="118" text-anchor="middle" class="head">Session</text>
+<line x1="450" y1="134" x2="450" y2="1390" stroke="#cbd5e1" stroke-dasharray="5 6"/>
+<rect x="552" y="90" width="156" height="44" rx="8" fill="#edf3fc" stroke="#bbcbe0"/><text x="630" y="118" text-anchor="middle" class="head">Runner</text>
+<line x1="630" y1="134" x2="630" y2="1390" stroke="#cbd5e1" stroke-dasharray="5 6"/>
+<rect x="732" y="90" width="156" height="44" rx="8" fill="#edf3fc" stroke="#bbcbe0"/><text x="810" y="118" text-anchor="middle" class="head">Context</text>
+<line x1="810" y1="134" x2="810" y2="1390" stroke="#cbd5e1" stroke-dasharray="5 6"/>
+<rect x="912" y="90" width="156" height="44" rx="8" fill="#edf3fc" stroke="#bbcbe0"/><text x="990" y="118" text-anchor="middle" class="head">Model</text>
+<line x1="990" y1="134" x2="990" y2="1390" stroke="#cbd5e1" stroke-dasharray="5 6"/>
+<rect x="1092" y="90" width="156" height="44" rx="8" fill="#edf3fc" stroke="#bbcbe0"/><text x="1170" y="118" text-anchor="middle" class="head">Tools</text>
+<line x1="1170" y1="134" x2="1170" y2="1390" stroke="#cbd5e1" stroke-dasharray="5 6"/>
+<rect x="1272" y="90" width="156" height="44" rx="8" fill="#edf3fc" stroke="#bbcbe0"/><text x="1350" y="118" text-anchor="middle" class="head">SessionStore</text>
+<line x1="1350" y1="134" x2="1350" y2="1390" stroke="#cbd5e1" stroke-dasharray="5 6"/>
+<line x1="90" y1="175" x2="270" y2="175" class="line "/><text x="180.0" y="165" text-anchor="middle" class="label">run(session ID, input, model, tools)</text>
+<line x1="270" y1="218" x2="450" y2="218" class="line "/><text x="360.0" y="208" text-anchor="middle" class="label">Append user input</text>
+<line x1="270" y1="261" x2="1350" y2="261" class="line "/><text x="810.0" y="251" text-anchor="middle" class="label">Save input checkpoint</text>
+<line x1="270" y1="304" x2="630" y2="304" class="line "/><text x="450.0" y="294" text-anchor="middle" class="label">Run with mutable Session</text>
+<rect x="394" y="330" width="873" height="935" rx="12" fill="none" stroke="#8aabc9" stroke-width="2"/><text x="412" y="357" class="head">LOOP · model-turn budget</text>
+<line x1="630" y1="398" x2="450" y2="398" class="line "/><text x="540.0" y="388" text-anchor="middle" class="label">Read history + summary</text>
+<line x1="630" y1="445" x2="810" y2="445" class="line "/><text x="720.0" y="435" text-anchor="middle" class="label">Assemble request</text>
+<line x1="810" y1="490" x2="630" y2="490" class="line reply"/><text x="720.0" y="480" text-anchor="middle" class="label">System + summary + recent history + memories</text>
+<line x1="630" y1="535" x2="810" y2="535" class="line "/><text x="720.0" y="525" text-anchor="middle" class="label">Check character / token budget</text>
+<rect x="410" y="565" width="840" height="300" rx="8" fill="#f7faff" fill-opacity=".92" stroke="#bdcde1"/><text x="426" y="588" class="head">IF over budget · compaction</text>
+<line x1="630" y1="625" x2="810" y2="625" class="line "/><text x="720.0" y="615" text-anchor="middle" class="label">Compact completed older turns</text>
+<line x1="810" y1="670" x2="990" y2="670" class="line "/><text x="900.0" y="660" text-anchor="middle" class="label">Summary prompt + older turns; no tools</text>
+<line x1="990" y1="715" x2="810" y2="715" class="line reply"/><text x="900.0" y="705" text-anchor="middle" class="label">Summary</text>
+<line x1="810" y1="760" x2="630" y2="760" class="line reply"/><text x="720.0" y="750" text-anchor="middle" class="label">Candidate summary + cutoff</text>
+<line x1="630" y1="805" x2="810" y2="805" class="line "/><text x="720.0" y="795" text-anchor="middle" class="label">Recheck reduced request budget</text>
+<line x1="630" y1="848" x2="450" y2="848" class="line "/><text x="540.0" y="838" text-anchor="middle" class="label">Accept summary; reset usage</text>
+<text x="426" y="890" class="note">Compaction consumes a model turn → next iteration. Original history stays intact.</text>
+<rect x="410" y="913" width="840" height="325" rx="8" fill="#f5faf7" fill-opacity=".92" stroke="#bdcde1"/><text x="426" y="936" class="head">ELSE fits budget · normal execution</text>
+<line x1="630" y1="973" x2="990" y2="973" class="line "/><text x="810.0" y="963" text-anchor="middle" class="label">Reply / stream with tools</text>
+<line x1="990" y1="1018" x2="630" y2="1018" class="line reply"/><text x="810.0" y="1008" text-anchor="middle" class="label">Final answer OR completed tool calls + usage</text>
+<line x1="630" y1="1063" x2="450" y2="1063" class="line "/><text x="540.0" y="1053" text-anchor="middle" class="label">Append answer OR validated calls; record usage</text>
+<line x1="630" y1="1108" x2="1170" y2="1108" class="line "/><text x="900.0" y="1098" text-anchor="middle" class="label">For each tool call: execute arguments</text>
+<line x1="1170" y1="1153" x2="630" y2="1153" class="line reply"/><text x="900.0" y="1143" text-anchor="middle" class="label">Success OR recoverable error</text>
+<line x1="630" y1="1198" x2="450" y2="1198" class="line "/><text x="540.0" y="1188" text-anchor="middle" class="label">Append paired tool result</text>
+<text x="426" y="1225" class="note">Final answer exits. Tool results return to the model on the next iteration.</text>
+<line x1="630" y1="1300" x2="270" y2="1300" class="line reply"/><text x="450.0" y="1290" text-anchor="middle" class="label">Completed OR stopped with error</text>
+<line x1="270" y1="1345" x2="1350" y2="1345" class="line "/><text x="810.0" y="1335" text-anchor="middle" class="label">Persist full history + summary + cutoff</text>
+<line x1="270" y1="1390" x2="90" y2="1390" class="line reply"/><text x="180.0" y="1380" text-anchor="middle" class="label">Result</text>
+<text x="36" y="1435" class="note">Cancellation and fatal run errors stop execution. Invalid / oversized summaries are not accepted. Streaming callbacks omitted.</text></svg>

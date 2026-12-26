@@ -5,11 +5,12 @@ use crate::{context::ContextUsage, Message};
 pub struct Session {
     pub messages: Vec<Message>,
     pub usage: ContextUsage,
+    pub compaction: Option<crate::context::Compaction>,
 }
 
 impl Session {
     pub fn new(messages: Vec<Message>) -> Self {
-        Self { messages, usage: ContextUsage::default() }
+        Self { messages, usage: ContextUsage::default(), compaction: None }
     }
 }
 

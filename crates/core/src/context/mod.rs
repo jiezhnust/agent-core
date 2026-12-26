@@ -7,6 +7,7 @@ mod compaction;
 
 pub use assembly::{assemble, with_memories, ModelInput};
 pub use budget::{ContextBudget, TokenBudget, ModelBudget};
-pub use compaction::ContextCompressor;
+pub use compaction::{ContextCompressor, Compaction, validate_compaction};
+pub(crate) use compaction::{assembled_history, compact_with_model};
 pub use usage::ContextUsage;
 pub use token::estimate_tokens;

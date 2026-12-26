@@ -29,6 +29,8 @@ hosts/harmony          鸿蒙 UI、原生桥接与配置 → core + model-http
 
 ![Agent 核心职责与协作](docs/architecture/core-layers.svg)
 
+![Agent run sequence](docs/architecture/run-sequence.svg)
+
 流式文本已实现：协议适配层解析增量，core 通过回调交给宿主，完成后记录完整回复。现已支持每次回复多个流式工具调用，完成并校验后由 core 执行。
 
 下面单独展示代码依赖方向：
@@ -196,11 +198,11 @@ OpenAI 适配器将 `usage.prompt_tokens` 和 `usage.completion_tokens` 转换�
 | 组装 | `assembly.rs` | 借用完整消息和工具，runner 通过统一入口取得本轮输入 |
 | 计量 | `usage.rs`、内部辅助 `token.rs` | 用量基准、增量预测、文本粗估 |
 | 预算 | `budget.rs` | 字符预算与可选 token 上限检查 |
-| 压缩 | `compaction.rs` | 仅保留接口 |
+| 压缩 | `compaction.rs` | 模型摘要、边界校验，保留原始历史 |
 
 为保持现有调用兼容，`ContextUsage` 暂时持有 `TokenBudget`，原有设置与检查方法委托预算模块执行。预算模块的 `ModelBudget::new(model, requested_output, margin_percent)` 通过 `Model::limits()` 查询一次容量，保存容量、输出预留、安全余量与输入上限。切换模型或策略时重新创建；用量检查不会重新查询容量。
 
-上下文压缩预留 `context::ContextCompressor` 接口，实现位于 `context/compaction.rs`：输入只读历史，返回完整的新上下文或错误，不修改原始消息。当前仅定义扩展点，runner 尚未接入自动触发，也没有摘要或裁剪实现。后续应用压缩结果时需重置用量基准、重新检查预算，并保留必要消息与完整工具配对。
+上下文压缩位于 `context/compaction.rs`。runner 在请求超预算时触发内置模型摘要流程，保留最近一轮与完整工具配对；缩减后的请求通过预算检查后，由 runner 将摘要和覆盖边界写入会话。原始历史保持不变。`ContextCompressor` 仍作为独立扩展接口保留。
 
 桌面宿主启动时，以输出预留 4096、安全余量 10% 创建 `ModelBudget`。预算模块通过 `Model::limits()` 获取容量并计算输入上限。桌面 `HttpModel` 负责查询同一服务的 `/models`，协议适配层读取 `context_window`、`max_output_tokens`；这些是服务扩展字段，缺失或无效时明确报错，不猜测容量。
 
@@ -226,7 +228,7 @@ ID 仅在所属管理器生命周期内唯一，不能跨管理器混用，也�
 
 输入一行文字并回车发送，`/new` 开启独立会话，`/exit` 退出。当前为流式文字聊天，不配置工具；会话只在内存中，关闭窗口后不保留（桌面端尚未接入存储）。需要其他模型时可自行配置三个 `MODEL_*` 环境变量，直接运行 `cargo run -p agent-desktop --bin chat`。
 
-架构图中的会话管理已具备内存创建、查询与按 ID 运行；原始历史存于 `Session.messages`，用量状态仍由 `Session.usage` 持有。压缩记录属于待实现设计：将摘要与覆盖范围单独记录，不覆盖原始历史。存储接口已接入管理器的运行边界；鸿蒙文件后端和显式加载恢复已实现。图中的黄色虚线同时用于标识接口或预留能力，不能据此认为压缩记录已经实现。
+架构图中的会话管理已具备内存创建、查询与按 ID 运行；原始历史存于 `Session.messages`，用量状态仍由 `Session.usage` 持有。压缩记录已实现：将摘要与覆盖范围单独记录，不覆盖原始历史。存储接口已接入管理器的运行边界；鸿蒙文件后端和显式加载恢复已实现。图中的黄色虚线用于标识接口或预留能力；具体实现状态以代码和上述说明为准。
 
 模型接入中的流式目标结构：HTTP 接入读取响应字节，共享 SSE 解析器拆出事件，模型协议适配层解释事件中的厂商 JSON，再转换为 core 的统一事件。SSE 解析不绑定 HTTP 客户端，也不放入 core；当前已接入文本流式链路。SVG 将三者并列为模型接入的内部组成，不增加运行数据流箭头。
 
@@ -328,3 +330,38 @@ as structured tool content (`ok: false`, `error`). Cancellation, invalid tool
 call batches, context-budget errors and model request failures stop the run.
 The current handler API treats every returned `Err` as recoverable; it does not
 have a separate fatal-tool-error category.
+
+
+### Minimal context compaction
+
+When a request exceeds the character or estimated input-token budget, core can
+use the injected model to summarize completed older turns with no tools. The
+latest user turn and its tool interactions remain intact. Summary generation
+consumes one model turn and is not streamed to the chat output. Its request must
+also fit the configured budget; this first version does not chunk oversized
+transcripts. If there is no completed older turn, the original overflow remains
+an error.
+
+`Session.compaction` stores a summary and an exclusive `covered` message index.
+Original `Session.messages` are retained. Requests use leading system instructions,
+the summary, and the uncovered history (plus host-supplied memory references).
+Later summaries combine the previous summary with additional older turns.
+Core accepts a summary only after rechecking the reduced request budget and
+resets usage estimation when the request shape changes. Invalid summaries or
+failed requests do not replace the previous compaction. Hosts that edit existing
+history must clear compaction and reset usage. The Harmony session store persists
+the compaction alongside the full history.
+
+
+### Run sequence: session, context, model and tools
+
+
+
+Runner coordinates execution and owns updates to the session. Context receives
+explicit history and compaction inputs from runner; it neither fetches sessions
+nor writes them. Model and tool implementations are injected by the host.
+SessionManager invokes the injected store at run boundaries, including after a
+run error. Cancellation, invalid calls, failed budget checks or model errors can
+stop the flow; a failed compaction candidate does not replace the saved summary.
+Text callbacks deliver streaming output to the host (omitted from the diagram).
+Original history remains intact when summaries change the model request.
