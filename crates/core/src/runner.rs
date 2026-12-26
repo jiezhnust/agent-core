@@ -144,18 +144,31 @@ fn run_loop(
                 }
                 context.record(usage, input_count + calls.len());
                 on_usage(predicted, usage);
+                let mut fatal = None;
                 for call in calls {
-                    let result = match cancel.check() {
-                        Err(error) => Err(error),
-                        Ok(()) => match tools.iter_mut().find(|tool| tool.name == call.name) {
-                            Some(tool) => tool.execute.execute(&call.arguments),
-                            None => Err(format!("Unknown tool: {}", call.name)),
-                        },
+                    let result = if let Some(error) = &fatal {
+                        Err(format!("Skipped after fatal tool error: {error}"))
+                    } else {
+                        match cancel.check() {
+                            Err(error) => Err(error),
+                            Ok(()) => match tools.iter_mut().find(|tool| tool.name == call.name) {
+                                Some(tool) => match tool.execute.execute(&call.arguments) {
+                                    Ok(value) => Ok(value),
+                                    Err(crate::ToolError::Recoverable(error)) => Err(error),
+                                    Err(crate::ToolError::Fatal(error)) => {
+                                        fatal = Some(format!("{}: {error}", call.name));
+                                        Err(format!("Fatal tool error: {error}"))
+                                    }
+                                },
+                                None => Err(format!("Unknown tool: {}", call.name)),
+                            },
+                        }
                     };
-                    // Cancellation still produces a paired result for every call.
+                    // Stopped batches still get one paired result for every call.
                     messages.push(Message::ToolResult { id: call.id, name: call.name, result });
                 }
                 cancel.check()?;
+                if let Some(error) = fatal { return Err(format!("Fatal tool error: {error}")); }
             }
         }
     }
@@ -358,6 +371,48 @@ mod tests {
             assert!(matches!(&pair[0], Message::ToolCall { id, .. } if id == &expected));
             assert!(matches!(&pair[1], Message::ToolResult { id, result:Err(error), .. }
                 if id == &expected && error == "Offline"));
+        }
+    }
+
+    #[test]
+    fn fatal_tool_error_stops_batch_and_model_with_all_results_paired() {
+        struct BatchModel { calls:usize }
+        impl Model for BatchModel {
+            fn reply(&mut self, _: &[Message], _: &[Tool]) -> Result<ModelResponse,String> {
+                self.calls += 1;
+                assert_eq!(self.calls,1,"Fatal error must not return to the model");
+                Ok(ModelReply::ToolCalls(["success","fatal","skipped"].iter().map(|id| crate::ToolCall {
+                    id:(*id).into(),name:"work".into(),arguments:(*id).into(),
+                }).collect()).into())
+            }
+        }
+        struct Worker(std::sync::Arc<std::sync::atomic::AtomicUsize>);
+        impl crate::ToolHandler for Worker {
+            fn execute(&mut self, args:&str) -> Result<String,crate::ToolError> {
+                self.0.fetch_add(1,std::sync::atomic::Ordering::SeqCst);
+                match args {
+                    "success" => Ok("done".into()),
+                    "fatal" => Err(crate::ToolError::Fatal("Storage corrupted".into())),
+                    _ => panic!("Remaining tools must be skipped"),
+                }
+            }
+        }
+        for streaming in [false,true] {
+            let calls = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+            let mut tools = [Tool {name:"work",description:"work",execute:Box::new(Worker(calls.clone()))}];
+            let mut model = BatchModel {calls:0};
+            let mut session = Session::new(vec![Message::User("go".into())]);
+            let budget = context::ContextBudget {max_chars:10000};
+            let result = if streaming {
+                run_stream(&mut session,&mut model,&mut tools,3,&budget,|_| {})
+            } else { run(&mut session,&mut model,&mut tools,3,&budget) };
+            assert_eq!(result.unwrap_err(),"Fatal tool error: work: Storage corrupted");
+            assert_eq!(calls.load(std::sync::atomic::Ordering::SeqCst),2);
+            assert_eq!(model.calls,1);
+            assert_eq!(session.messages.len(),7);
+            assert!(matches!(&session.messages[4],Message::ToolResult {id,result:Ok(text),..} if id=="success" && text=="done"));
+            assert!(matches!(&session.messages[5],Message::ToolResult {id,result:Err(text),..} if id=="fatal" && text.contains("Storage corrupted")));
+            assert!(matches!(&session.messages[6],Message::ToolResult {id,result:Err(text),..} if id=="skipped" && text.starts_with("Skipped after fatal")));
         }
     }
 

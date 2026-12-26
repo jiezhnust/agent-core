@@ -1,5 +1,5 @@
 //! Host-owned memory persistence and tool; core knows neither files nor JSON.
-use agent_core::{Memory, MemoryChange, MemoryManager, MemoryStore, Tool, ToolHandler};
+use agent_core::{Memory, MemoryChange, MemoryManager, MemoryStore, Tool, ToolHandler, ToolError};
 use serde_json::{json, Value};
 use std::{io::Write, path::PathBuf};
 
@@ -110,7 +110,7 @@ impl MemoryStore for FileMemoryStore {
 }
 struct HistoryTool { scope: String, memory: MemoryManager<FileMemoryStore> }
 impl ToolHandler for HistoryTool {
-    fn execute(&mut self, input: &str) -> Result<String, String> {
+    fn execute(&mut self, input: &str) -> Result<String, ToolError> {
         let value: Value = serde_json::from_str(input).map_err(|_| "Expected JSON object")?;
         let object = value.as_object().ok_or("Expected JSON object")?;
         if object.len() != 1 { return Err("memory_history accepts only id".into()); }
@@ -130,7 +130,7 @@ pub fn memory_history(directory: PathBuf, scope: &str) -> Tool {
 enum Operation { Create, Update }
 struct MemoryTool { scope: String, memory: MemoryManager<FileMemoryStore>, operation: Operation }
 impl ToolHandler for MemoryTool {
-    fn execute(&mut self, input: &str) -> Result<String, String> {
+    fn execute(&mut self, input: &str) -> Result<String, ToolError> {
         let value: Value = serde_json::from_str(input).map_err(|_| "Expected JSON object in input string")?;
         let object = value.as_object().ok_or("Expected JSON object")?;
         let content = value["content"].as_str().ok_or("Missing memory content")?;

@@ -13,7 +13,7 @@ pub mod tool;
 pub use message::Message;
 pub use model::{Model, ModelReply, ToolCall, ModelResponse, TokenUsage, ModelLimits};
 pub use runner::{run_stream_cancellable_with_memories, run_with_memories, run, run_stream, run_stream_cancellable, run_with_usage, run_with_context};
-pub use tool::{Tool, ToolHandler};
+pub use tool::{Tool, ToolHandler, ToolError};
 
 pub mod session;
 pub use session::{Session, SessionStore, SessionId, SessionManager};

@@ -328,8 +328,12 @@ choose another tool; core does not blindly replay a failed action. The model
 turn limit bounds recovery attempts. The protocol adapter serializes failures
 as structured tool content (`ok: false`, `error`). Cancellation, invalid tool
 call batches, context-budget errors and model request failures stop the run.
-The current handler API treats every returned `Err` as recoverable; it does not
-have a separate fatal-tool-error category.
+`ToolHandler` returns `ToolError::Recoverable` or `ToolError::Fatal`. Recoverable
+errors return to the model. Fatal errors stop the run and skip remaining calls
+in that batch, recording a paired error result for each skipped call. Earlier
+successful results remain in history. Cancellation remains separate. Convenience
+function/closure handlers returning `Result<String, String>` classify errors as
+recoverable; implement `ToolHandler` to explicitly return a fatal error.
 
 
 ### Minimal context compaction
