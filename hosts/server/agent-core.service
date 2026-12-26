@@ -1,0 +1,20 @@
+[Unit]
+Description=Agent Core minimal server
+After=network-online.target
+Wants=network-online.target
+[Service]
+User=agentcore
+Group=agentcore
+WorkingDirectory=/opt/agent-core
+EnvironmentFile=/etc/agent-core/service.env
+ExecStart=/opt/agent-core/agent-server
+Restart=on-failure
+RestartSec=5
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+ReadWritePaths=/var/lib/agent-core
+MemoryMax=512M
+[Install]
+WantedBy=multi-user.target

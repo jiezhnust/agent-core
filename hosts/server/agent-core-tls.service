@@ -1,0 +1,19 @@
+[Unit]
+Description=Agent Core TLS frontend
+After=agent-core.service
+Requires=agent-core.service
+[Service]
+User=agentcore
+Group=agentcore
+EnvironmentFile=/etc/agent-core/service.env
+ExecStart=/usr/bin/python3.11 /opt/agent-core/tls_frontend.py
+AmbientCapabilities=CAP_NET_BIND_SERVICE
+CapabilityBoundingSet=CAP_NET_BIND_SERVICE
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+Restart=on-failure
+RestartSec=5
+[Install]
+WantedBy=multi-user.target

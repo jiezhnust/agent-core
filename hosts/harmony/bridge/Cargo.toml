@@ -11,3 +11,6 @@ agent-core = { path = "../../../crates/core" }
 agent-model-http = { path = "../../../crates/model-http" }
 serde_json = "1"
 time = { version = "0.3", features = ["formatting"] }
+
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls"] }
+tokio = { version = "1", features = ["rt", "time", "net", "macros"] }

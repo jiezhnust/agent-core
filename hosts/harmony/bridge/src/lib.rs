@@ -2,6 +2,7 @@
 use agent_core::{context::ContextBudget, Message, Model, ModelReply, ModelResponse, SessionManager, Tool};
 use std::ffi::{c_char, c_void, CString};
 mod cloud;
+mod service;
 mod agents;
 mod session_store;
 mod tools;
@@ -98,6 +99,7 @@ pub unsafe extern "C" fn agent_history(path: *const c_char, agent: *const c_char
         if path.is_null() || agent.is_null() { return Err("Null input".to_owned()); }
         let path = std::ffi::CStr::from_ptr(path).to_str().map_err(|_| "Invalid path")?;
         let agent = std::ffi::CStr::from_ptr(agent).to_str().map_err(|_| "Invalid agent")?;
+        if let Some(result) = service::request(path, agent, None, &agent_core::CancellationToken::default()) { return result; }
         session_store::history(path, agent)
     })();
     CString::new(result.unwrap_or_else(|error| serde_json::json!({"ok":false,"error":error}).to_string())).expect("JSON escapes NUL").into_raw()
@@ -195,7 +197,7 @@ mod tests {
             let result = agent_chat(path.as_ptr(), input.as_ptr());
             let value: serde_json::Value = serde_json::from_str(std::ffi::CStr::from_ptr(result).to_str().unwrap()).unwrap();
             assert_eq!(value["ok"], false);
-            assert_eq!(value["error"], "Model config missing from app private files");
+            assert_eq!(value["error"], "Missing or invalid agent configuration");
             agent_string_free(result);
         }
     }

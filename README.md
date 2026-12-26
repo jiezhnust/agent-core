@@ -14,10 +14,14 @@ crates/openai-adapter  共享模型协议转换 → core
 crates/model-http     共享 Rust HTTP / SSE 模型接入 → core + adapter
 hosts/desktop          桌面配置、工具与演示 → core + model-http
 hosts/harmony          鸿蒙 UI、原生桥接与配置 → core + model-http
+hosts/server           云端会话、工具与 HTTPS 服务 → core + model-http
 ```
 
 鸿蒙宿主通过原生异步工作线程调用 Rust core，并复用协议适配层接入云端模型；
 构建与运行说明见 [HarmonyOS host](hosts/harmony/README.md)。
+
+也可由云端宿主运行 core，手机作为 HTTPS 客户端发送任务、读取会话；
+模型密钥保留在服务器。部署说明见 [Server host](hosts/server/README.md)。
 
 ### 依赖关系
 

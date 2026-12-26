@@ -20,8 +20,10 @@ version = "0.1.0"
 dependencies = [
  "agent-core",
  "agent-model-http",
+ "reqwest",
  "serde_json",
  "time",
+ "tokio",
 ]
 
 [[package]]
@@ -43,6 +45,16 @@ version = "0.1.0"
 dependencies = [
  "agent-core",
  "serde_json",
+]
+
+[[package]]
+name = "agent-server"
+version = "0.1.0"
+dependencies = [
+ "agent-core",
+ "agent-model-http",
+ "serde_json",
+ "time",
 ]
 
 [[package]]

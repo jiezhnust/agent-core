@@ -56,6 +56,17 @@ impl Chat {
 }
 
 pub fn send(path: &str, agent: &str, input: &str, cancel: &CancellationToken, on_text: &mut dyn FnMut(&str)) -> String {
+    if let Some(result) = crate::service::request(path, agent, Some(input), cancel) {
+        return match result {
+            Ok(body) => {
+                if let Ok(value) = serde_json::from_str::<Value>(&body) {
+                    if let Some(answer) = value["answer"].as_str() { on_text(answer); }
+                }
+                body
+            }
+            Err(error) => json!({"ok":false,"cancelled":error == agent_core::CANCELLED,"error":error}).to_string(),
+        };
+    }
     static CHAT: OnceLock<Mutex<std::collections::BTreeMap<String, Chat>>> = OnceLock::new();
     let result = (|| {
         cancel.check()?;

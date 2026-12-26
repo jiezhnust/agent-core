@@ -1,0 +1,11 @@
+[package]
+name = "agent-server"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[dependencies]
+agent-core = { path = "../../crates/core" }
+agent-model-http = { path = "../../crates/model-http" }
+serde_json = "1"
+time = { version = "0.3", features = ["formatting"] }
