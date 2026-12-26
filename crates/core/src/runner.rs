@@ -35,7 +35,7 @@ pub fn run_with_context(
     budget: &context::ContextBudget,
     mut on_usage: impl FnMut(u64, Option<crate::TokenUsage>),
 ) -> Result<(), String> {
-    run_loop(session, model, tools, max_turns, budget, &mut on_usage, None, &crate::CancellationToken::default())
+    run_loop(session, model, tools, max_turns, budget, &mut on_usage, None, &crate::CancellationToken::default(), &[])
 }
 
 pub fn run_stream(
@@ -49,7 +49,21 @@ pub fn run_stream_cancellable(
     session: &mut Session, model: &mut impl Model, tools: &[Tool], max_turns: usize,
     budget: &context::ContextBudget, cancel: &crate::CancellationToken, mut on_text: impl FnMut(&str),
 ) -> Result<(), String> {
-    run_loop(session, model, tools, max_turns, budget, &mut |_, _| {}, Some(&mut on_text), cancel)
+    run_loop(session, model, tools, max_turns, budget, &mut |_, _| {}, Some(&mut on_text), cancel, &[])
+}
+
+/// Host loads pinned facts from MemoryStore and supplies a snapshot for this run.
+/// Reset usage at boundaries: the prior request may have had different memories.
+/// Within a tool loop, usage still uses server measurements plus new messages.
+pub fn run_with_memories(
+    session: &mut Session, model: &mut impl Model, tools: &[Tool], max_turns: usize,
+    budget: &context::ContextBudget, memories: &[crate::Memory],
+) -> Result<(), String> {
+    session.usage.reset();
+    let result = run_loop(session, model, tools, max_turns, budget,
+        &mut |_, _| {}, None, &crate::CancellationToken::default(), memories);
+    session.usage.reset();
+    result
 }
 
 fn run_loop(
@@ -57,11 +71,15 @@ fn run_loop(
     budget: &context::ContextBudget, on_usage: &mut dyn FnMut(u64, Option<crate::TokenUsage>),
     mut on_text: Option<&mut dyn FnMut(&str)>,
     cancel: &crate::CancellationToken,
+    memories: &[crate::Memory],
 ) -> Result<(), String> {
     let Session { messages, usage: context } = session;
     for _ in 0..max_turns {
         cancel.check()?;
-        let input = context::assemble(messages, tools);
+        let request = if memories.is_empty() { None }
+            else { Some(context::with_memories(messages, memories)) };
+        let input = context::assemble(request.as_deref().unwrap_or(messages), tools);
+        let memory_messages = usize::from(!memories.is_empty());
         budget.check(input.messages)?;
         let predicted = context.check_request(model, input.messages, input.tools)?;
         let response = match on_text.as_deref_mut() {
@@ -73,7 +91,7 @@ fn run_loop(
         match response.reply {
             ModelReply::FinalAnswer(answer) => {
                 messages.push(Message::Assistant(answer));
-                context.record(usage, messages.len());
+                context.record(usage, messages.len() + memory_messages);
                 on_usage(predicted, usage);
                 return Ok(());
             }
@@ -89,7 +107,7 @@ fn run_loop(
                         id: call.id.clone(), name: call.name.clone(), arguments: call.arguments.clone(),
                     });
                 }
-                context.record(usage, messages.len());
+                context.record(usage, messages.len() + memory_messages);
                 on_usage(predicted, usage);
                 for call in calls {
                     let result = match cancel.check() {
@@ -406,5 +424,51 @@ mod batch_tests {
         assert_eq!(session.messages.len(), 5);
         assert!(matches!(&session.messages[3], Message::ToolResult { id, result: Ok(_), .. } if id == "a"));
         assert!(matches!(&session.messages[4], Message::ToolResult { id, result: Err(error), .. } if id == "b" && error == CANCELLED));
+    }
+}
+
+#[cfg(test)]
+mod memory_tests {
+    use super::*;
+    use crate::{Memory, ModelResponse};
+
+    struct Inspect { expected: &'static str, calls: usize }
+    impl Model for Inspect {
+        fn reply(&mut self, messages: &[Message], _: &[Tool]) -> Result<ModelResponse, String> {
+            assert_eq!(messages[0], Message::System("mentor".into()));
+            assert!(matches!(&messages[1], Message::User(text) if text.contains(self.expected)));
+            assert_eq!(messages.iter().filter(|m| matches!(m, Message::User(t) if t.starts_with("Pinned memory reference"))).count(), 1);
+            self.calls += 1;
+            Ok(ModelReply::FinalAnswer("done".into()).into())
+        }
+    }
+
+    #[test]
+    fn next_run_replaces_memory_without_polluting_history() {
+        let mut session = Session::new(vec![Message::System("mentor".into()), Message::User("hello".into())]);
+        let mut memories = vec![Memory { id: "preference".into(), content: "short advice".into() }];
+        let budget = context::ContextBudget { max_chars: 1000 };
+        run_with_memories(&mut session, &mut Inspect { expected: "short advice", calls: 0 }, &[], 1, &budget, &memories).unwrap();
+        memories[0].content = "detailed advice".into();
+        session.messages.push(Message::User("again".into()));
+        run_with_memories(&mut session, &mut Inspect { expected: "detailed advice", calls: 0 }, &[], 1, &budget, &memories).unwrap();
+        assert_eq!(session.messages.len(), 5);
+        assert!(!session.messages.iter().any(|m| matches!(m, Message::User(t) if t.contains("memory reference"))));
+    }
+
+    #[test]
+    fn memory_is_checked_against_both_budgets_before_calling_model() {
+        let mut session = Session::new(vec![Message::System("mentor".into()), Message::User("hello".into())]);
+        let memories = [Memory { id: "fact".into(), content: "x".repeat(200) }];
+        let mut model = Inspect { expected: "unused", calls: 0 };
+        let error = run_with_memories(&mut session, &mut model, &[], 1,
+            &context::ContextBudget { max_chars: 50 }, &memories).unwrap_err();
+        assert!(error.contains("character budget"));
+        session.usage.set_input_budget(Some(20));
+        let error = run_with_memories(&mut session, &mut model, &[], 1,
+            &context::ContextBudget { max_chars: 1000 }, &memories).unwrap_err();
+        assert!(error.contains("token budget"));
+        assert_eq!(model.calls, 0);
+        assert_eq!(session.messages.len(), 2);
     }
 }

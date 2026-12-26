@@ -5,7 +5,7 @@ mod token;
 mod usage;
 mod compaction;
 
-pub use assembly::{assemble, ModelInput};
+pub use assembly::{assemble, with_memories, ModelInput};
 pub use budget::{ContextBudget, TokenBudget, ModelBudget};
 pub use compaction::ContextCompressor;
 pub use usage::ContextUsage;

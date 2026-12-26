@@ -1,10 +1,10 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="865" viewBox="0 0 1200 865">
+<svg xmlns="http://www.w3.org/2000/svg" width="1460" height="865" viewBox="0 0 1460 865">
 <defs>
 <marker id="dep" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10Z" fill="#71849d"/></marker>
 <marker id="impl" viewBox="0 0 12 12" refX="11" refY="6" markerWidth="10" markerHeight="10" orient="auto"><path d="M1 1L11 6L1 11Z" fill="white" stroke="#71849d"/></marker>
 <style>text{font-family:'Microsoft YaHei',sans-serif;text-anchor:middle;fill:#243449}.title{font-size:22px;font-weight:700}.label{font-size:18px;font-weight:600}.body{font-size:15px}.note{font-size:13px;fill:#607087}.box{fill:white;stroke:#b4c4d8;stroke-width:1.5}.iface{fill:#fff8e8;stroke:#bc913d;stroke-width:1.5;stroke-dasharray:6 4}.line{fill:none;stroke:#71849d;stroke-width:1.8;marker-end:url(#dep)}.realize{fill:none;stroke:#71849d;stroke-width:1.8;stroke-dasharray:6 4;marker-end:url(#impl)}</style>
 </defs>
-<rect width="1200" height="865" fill="white"/>
+<rect width="1460" height="865" fill="white"/>
 <text x="600" y="34" class="title">Agent 架构</text>
 <!-- Shared configuration is beside the host, not an execution layer. -->
 <rect x="390" y="58" width="420" height="70" rx="10" class="box"/>
@@ -15,16 +15,17 @@
 <path d="M810 93H900" class="line"/>
 <text x="855" y="82" class="note">加载</text>
 <path d="M600 128V180" class="line"/>
-<rect x="65" y="180" width="1070" height="370" rx="14" fill="#f1f6ff" stroke="#3975c6" stroke-width="2"/>
+<rect x="65" y="180" width="1330" height="370" rx="14" fill="#f1f6ff" stroke="#3975c6" stroke-width="2"/>
 <text x="115" y="209" class="label">core</text>
 <rect x="450" y="220" width="300" height="65" rx="10" fill="#3975c6"/>
-<text x="600" y="248" class="label" style="fill:white">控制循环</text><text x="600" y="273" class="note" style="fill:white">模型 → 工具 → 继续或结束</text>
+<text x="600" y="248" class="label" style="fill:white">控制循环</text><text x="600" y="273" class="note" style="fill:white">推进任务</text>
 <path d="M600 285V310" fill="none" stroke="#71849d" stroke-width="1.8"/>
-<path d="M600 310H205V350" class="line"/><path d="M600 310H465V350" class="line"/><path d="M600 310H725V350" class="line"/><path d="M600 310H985V350" class="line"/>
+<path d="M600 310H205V350" class="line"/><path d="M600 310H465V350" class="line"/><path d="M600 310H985V350" class="line"/><path d="M600 310H1245V350" class="line"/>
 <rect x="90" y="350" width="230" height="145" rx="10" class="box"/>
-<text x="205" y="376" class="label">会话</text>
-<rect x="100" y="386" width="210" height="29" rx="5" class="box"/>
-<text x="205" y="405" class="body">会话管理</text>
+<text x="205" y="370" class="label">会话</text>
+<text x="205" y="389" class="note">保留历史</text>
+<rect x="100" y="397" width="210" height="22" rx="5" class="box"/>
+<text x="205" y="413" class="body">会话管理</text>
 <rect x="100" y="421" width="101" height="30" rx="5" class="box"/>
 <text x="150" y="441" class="body">原始历史</text>
 <rect x="209" y="421" width="101" height="30" rx="5" class="iface"/>
@@ -32,20 +33,36 @@
 <rect x="100" y="457" width="210" height="29" rx="5" class="iface"/>
 <text x="205" y="477" class="body">存储接口</text>
 <rect x="350" y="350" width="230" height="145" rx="10" class="box"/>
-<text x="465" y="380" class="label">上下文</text>
+<text x="465" y="370" class="label">上下文</text>
+<text x="465" y="389" class="note">组织当下</text>
 <rect x="364" y="402" width="96" height="30" rx="5" class="box"/><text x="412" y="422" class="body">组装</text>
 <rect x="470" y="402" width="96" height="30" rx="5" class="box"/><text x="518" y="422" class="body">计量</text>
 <rect x="364" y="444" width="96" height="30" rx="5" class="box"/><text x="412" y="464" class="body">预算</text>
 <rect x="470" y="444" width="96" height="30" rx="5" class="iface"/><text x="518" y="464" class="body">压缩</text>
-<rect x="610" y="350" width="230" height="145" rx="10" class="iface"/>
-<text x="725" y="380" class="label">模型接口</text>
+<g transform="translate(260 0)"><rect x="610" y="350" width="230" height="145" rx="10" class="iface"/>
+<text x="725" y="370" class="label">模型接口</text>
+<text x="725" y="389" class="note">推理决策</text>
 <rect x="624" y="402" width="96" height="30" rx="5" class="box"/><text x="672" y="422" class="body">生成回复</text>
 <rect x="730" y="402" width="96" height="30" rx="5" class="box"/><text x="778" y="422" class="body">获取容量</text>
 <rect x="624" y="444" width="96" height="30" rx="5" class="box"/><text x="672" y="464" class="body">输入估算</text>
 <rect x="870" y="350" width="230" height="145" rx="10" class="box"/>
-<text x="985" y="380" class="label">工具定义</text>
+<text x="985" y="370" class="label">工具定义</text>
+<text x="985" y="389" class="note">执行动作</text>
 <text x="985" y="420" class="body">名称 · 描述</text><text x="985" y="451" class="body">执行函数</text><text x="985" y="478" class="note">Tool · struct</text>
-<text x="600" y="529" class="note">原始历史不被摘要覆盖；压缩记录待实现。存储支持运行前后保存与恢复，压缩仅预留；已支持文本与多工具流式。</text>
+</g>
+<path d="M600 310H725V350" class="line"/>
+<text x="725" y="337" class="note" dx="42">宿主传入</text>
+<rect x="610" y="350" width="230" height="145" rx="10" class="box"/>
+<text x="725" y="370" class="label">记忆</text>
+<text x="725" y="389" class="note">沉淀经验</text>
+<rect x="620" y="397" width="210" height="22" rx="5" class="box"/><text x="725" y="413" class="body">记忆管理</text>
+<rect x="620" y="421" width="210" height="30" rx="5" class="box"/><text x="725" y="441" class="body">保存 · 列表 · 删除</text>
+<rect x="620" y="457" width="210" height="29" rx="5" class="iface"/><text x="725" y="477" class="body">存储接口</text>
+<text x="725" y="575" class="note">固定记忆 · 同步入口</text>
+<rect x="610" y="605" width="230" height="100" rx="10" class="box" style="stroke-dasharray:6 4"/>
+<text x="725" y="635" class="label">记忆存储</text><text x="725" y="663" class="note">宿主实现 · 待接入</text>
+<path d="M725 605V486" class="realize"/><text x="756" y="596" class="note">契约</text>
+<text x="600" y="529" class="note">会话保存历史；记忆保存事实与偏好；上下文组装当前请求。固定记忆已接入同步运行入口。</text>
 <rect x="90" y="605" width="230" height="100" rx="10" class="box" style="stroke-dasharray:6 4"/>
 <text x="205" y="635" class="label">文件存储</text>
 <text x="205" y="663" class="body">JSON · 鸿蒙端</text>
@@ -53,7 +70,7 @@
 <path d="M205 605V486" class="realize"/><text x="236" y="581" class="note">实现</text>
 <path d="M390 93H35V655H90" class="line"/>
 <text x="22" y="416" class="note" transform="rotate(-90 22 416)">宿主保存与恢复</text>
-<rect x="610" y="605" width="230" height="200" rx="10" class="box"/>
+<g transform="translate(260 0)"><rect x="610" y="605" width="230" height="200" rx="10" class="box"/>
 <text x="725" y="633" class="label">模型接入</text>
 <rect x="624" y="647" width="202" height="34" rx="5" class="box"/><text x="725" y="669" class="body">HTTP 接入</text>
 
@@ -62,8 +79,9 @@
 <rect x="870" y="605" width="230" height="75" rx="10" class="box"/>
 <text x="985" y="635" class="label">工具实现</text><text x="985" y="662" class="note">tools/mod.rs</text>
 <path d="M985 605V495" class="line"/><text x="1040" y="581" class="note">使用定义</text>
-<path d="M780 128V148H1165V820H590V664H610" class="line"/>
-<path d="M1165 643H1100" class="line"/>
-<text x="1182" y="416" class="note" transform="rotate(-90 1182 416)">宿主组装模型与工具</text>
+</g>
+<path d="M780 128V148H1425V820H850V664H870" class="line"/>
+<path d="M1425 643H1360" class="line"/>
+<text x="1442" y="416" class="note" transform="rotate(-90 1442 416)">宿主组装模型与工具</text>
 <text x="600" y="851" class="note">实心箭头：代码依赖；虚线空心三角：实现接口。HTTP / SSE 由 model-http 共享；协议由 openai-adapter 共享。</text>
 </svg>

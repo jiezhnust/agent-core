@@ -264,3 +264,43 @@ core 定义一次性 `CancellationToken`，由宿主持有并克隆给执行端�
 ### 核心工具批次
 
 `ToolCall` 保存 ID、名称和文本参数；`ModelReply::ToolCalls(Vec<ToolCall>)` 表达一轮模型返回的调用列表。core 先记录整批调用，再依次执行并记录结果，用量每次模型回复只记录一次。空列表、空 ID/名称和批次内重复 ID 会在执行前报错。取消后剩余调用不执行，但补上取消结果，保持历史配对。协议适配层会把相邻调用合为一条 assistant 消息；非流式 JSON 响应支持多调用解析，并已用固定响应验证两次工具执行、结果回传和最终回答闭环。SSE 支持同一事件内多条调用和跨事件交错的参数片段，按 index 排序，整批校验通过后才交给 core。请求设置 `parallel_tool_calls: true` 允许模型返回多调用，实际工具执行仍串行。已用固定 SSE 事件验证完整闭环与断流拒绝；2026-12-25 在 Pura 70 上使用 GLM-5.4 实测，一批返回两次 `get_current_time` 调用，两个结果成功回传后显示 UTC 与北京时间。
+
+
+## 最小长期记忆接口
+
+`crates/core/src/memory/mod.rs` 独立于 session 和 context：
+`Memory` 保存 ID 与事实文本；`MemoryStore` 由宿主实现 save/list/delete；
+`MemoryManager` 校验非空 scope、ID、内容并调用注入的存储，错误直接返回。
+scope 由宿主提供并负责隔离（如 user/agent），ID 也由宿主生成；同 scope、同 ID 保存为更新。
+
+```rust
+use agent_core::{Memory, MemoryManager, MemoryStore};
+
+fn remember(store: impl MemoryStore) -> Result<(), String> {
+    let mut memory = MemoryManager::new(store);
+    memory.save("user/yangming", &Memory {
+        id: "advice-preference".into(),
+        content: "用户喜欢简短建议和一个具体行动。".into(),
+    })?;
+    let saved = memory.list("user/yangming")?;
+    assert_eq!(saved.len(), 1);
+    memory.delete("user/yangming", "advice-preference")?;
+    Ok(())
+}
+```
+
+当前只提供契约与管理器，尚未接入 remember 工具、runner 上下文、手机存储；
+也不自动抽取、检索或推断时效。原始会话仍由 SessionStore 保存，不写入该模块。
+
+
+### 固定记忆接入上下文
+
+宿主调用 `MemoryManager::list(scope)` 后，将结果传入 `run_with_memories`。
+core 按 ID 稳定排序，在开头的 system 指令之后插入一次标记为参考数据的 user 消息，
+该消息仅属于请求，不追加到 `Session.messages`，也不进入 SessionStore。
+字符和 token 预算均检查包含记忆的完整输入，协议适配层也看到同一份输入。
+
+每次 run 使用一份记忆快照，下次调用加载新快照即可更新或移除；空列表不插入。
+此最小入口暂为同步非流式；尚未连接手机和模型记忆工具。
+因固定记忆可能变化，该入口在运行前后重置用量基准（保留预算），
+本次工具循环内仍复用服务端用量；跨次 run 暂重新估算，后续可按记忆版本优化。
