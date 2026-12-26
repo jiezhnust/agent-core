@@ -268,6 +268,77 @@ mod tests {
         assert!(run(&mut session, &mut model, &mut [tool()], 2, &crate::context::ContextBudget { max_chars: 10000 }).is_ok());
     }
 
+    struct RecoveringModel { calls: usize }
+    impl Model for RecoveringModel {
+        fn reply(&mut self, messages: &[Message], _: &[Tool]) -> Result<ModelResponse, String> {
+            self.calls += 1;
+            let arguments = match self.calls {
+                1 => "invalid",
+                2 => {
+                    assert!(matches!(messages.last(), Some(Message::ToolResult { id, result: Err(error), .. })
+                        if id == "attempt-1" && error == "Expected current"));
+                    "current"
+                }
+                3 => {
+                    assert!(matches!(messages.last(), Some(Message::ToolResult { id, result: Ok(value), .. })
+                        if id == "attempt-2" && value == "Home"));
+                    return Ok(ModelReply::FinalAnswer("Recovered: Home".into()).into());
+                }
+                _ => panic!("Unexpected additional model call"),
+            };
+            Ok(ModelReply::ToolCalls(vec![crate::ToolCall {
+                id: format!("attempt-{}", self.calls), name: "read_page".into(), arguments: arguments.into(),
+            }]).into())
+        }
+    }
+
+    #[test]
+    fn model_can_correct_failed_arguments_in_sync_and_streaming_runs() {
+        for streaming in [false, true] {
+            let mut model = RecoveringModel { calls: 0 };
+            let mut session = Session::new(vec![Message::User("Read the current page".into())]);
+            let mut tools = [Tool { name:"read_page", description:"Read page",
+                execute:Box::new(|arguments: &str| if arguments == "current" { Ok("Home".into()) }
+                    else { Err("Expected current".into()) }) }];
+            let budget = context::ContextBudget { max_chars:10000 };
+            if streaming {
+                run_stream(&mut session, &mut model, &mut tools, 3, &budget, |_| {}).unwrap();
+            } else {
+                run(&mut session, &mut model, &mut tools, 3, &budget).unwrap();
+            }
+            assert_eq!(model.calls, 3);
+            assert_eq!(session.messages.len(), 6);
+            assert_eq!(session.messages.last(), Some(&Message::Assistant("Recovered: Home".into())));
+        }
+    }
+
+    #[test]
+    fn repeated_tool_failures_stop_at_turn_limit_and_preserve_results() {
+        struct RetryingModel { calls: usize }
+        impl Model for RetryingModel {
+            fn reply(&mut self, _: &[Message], _: &[Tool]) -> Result<ModelResponse, String> {
+                self.calls += 1;
+                Ok(ModelReply::ToolCalls(vec![crate::ToolCall {
+                    id:format!("attempt-{}", self.calls), name:"read_page".into(), arguments:"current".into(),
+                }]).into())
+            }
+        }
+        let mut model = RetryingModel { calls:0 };
+        let mut session = Session::new(vec![Message::User("Read page".into())]);
+        let mut tools = [Tool { execute:Box::new(|_: &str| Err("Offline".into())), ..tool() }];
+        let error = run(&mut session, &mut model, &mut tools, 3,
+            &context::ContextBudget { max_chars:10000 }).unwrap_err();
+        assert_eq!(error, "Model turn limit reached");
+        assert_eq!(model.calls, 3);
+        assert_eq!(session.messages.len(), 7);
+        for (index, pair) in session.messages[1..].chunks_exact(2).enumerate() {
+            let expected = format!("attempt-{}", index + 1);
+            assert!(matches!(&pair[0], Message::ToolCall { id, .. } if id == &expected));
+            assert!(matches!(&pair[1], Message::ToolResult { id, result:Err(error), .. }
+                if id == &expected && error == "Offline"));
+        }
+    }
+
     #[test]
     fn failed_tool_is_reported_to_model() {
         let mut model = TestModel { tool_name: "read_page", expected_result: Err("Disconnected".to_owned()) };

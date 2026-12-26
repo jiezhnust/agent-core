@@ -316,3 +316,15 @@ runner 和 SessionManager 接收 `&mut [Tool]` 以调用有状态 handler；
 鸿蒙宿主的记忆工具 handler 通过此接口调用自己的文件存储，core 不感知具体实现。
 
 模型输入中的固定记忆包含 ID 与内容；create_memory 由宿主生成 ID，update_memory 必须引用当前 agent 已有 ID，不存在时拒绝而不插入。
+
+
+### Tool failure recovery
+
+Core records handler `Err` values (and unknown tools) as paired tool results,
+then asks the model for its next action. The model may correct arguments or
+choose another tool; core does not blindly replay a failed action. The model
+turn limit bounds recovery attempts. The protocol adapter serializes failures
+as structured tool content (`ok: false`, `error`). Cancellation, invalid tool
+call batches, context-budget errors and model request failures stop the run.
+The current handler API treats every returned `Err` as recoverable; it does not
+have a separate fatal-tool-error category.

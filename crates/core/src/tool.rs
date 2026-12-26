@@ -1,5 +1,8 @@
 /// Store-independent execution boundary. Implementations belong to the host.
 pub trait ToolHandler: Send {
+    /// Err is a recoverable tool failure: the runner records it and lets the
+    /// model choose a correction or alternative, bounded by max_turns.
+    /// Cancellation is controlled separately by CancellationToken.
     fn execute(&mut self, arguments: &str) -> Result<String, String>;
 }
 
