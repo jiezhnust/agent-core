@@ -56,6 +56,19 @@ impl<S: MemoryStore> MemoryManager<S> {
         Ok(memory.id.clone())
     }
 
+    /// Update an existing record only. Unchanged content never reaches storage.
+    /// Callers must serialize writes per scope.
+    pub fn update(&mut self, scope: &str, memory: &Memory) -> Result<(), String> {
+        require_text(scope, "Memory scope")?;
+        require_text(&memory.id, "Memory ID")?;
+        require_text(&memory.content, "Memory content")?;
+        let records = self.store.list(scope)?;
+        let existing = records.iter().find(|m| m.id == memory.id)
+            .ok_or("Memory ID not found in this scope; update cannot create a record")?;
+        if existing.content == memory.content { return Ok(()); }
+        self.store.save(scope, memory)
+    }
+
     pub fn save(&mut self, scope: &str, memory: &Memory) -> Result<(), String> {
         require_text(scope, "Memory scope")?;
         require_text(&memory.id, "Memory ID")?;
@@ -91,20 +104,69 @@ mod tests {
     use std::collections::BTreeMap;
 
     #[derive(Default)]
-    struct Store(BTreeMap<(String, String), Memory>);
+    struct Store { records: BTreeMap<(String, String), Memory>, writes: usize }
 
     impl MemoryStore for Store {
         fn save(&mut self, scope: &str, memory: &Memory) -> Result<(), String> {
-            self.0.insert((scope.into(), memory.id.clone()), memory.clone());
+            self.writes += 1;
+            self.records.insert((scope.into(), memory.id.clone()), memory.clone());
             Ok(())
         }
         fn list(&mut self, scope: &str) -> Result<Vec<Memory>, String> {
-            Ok(self.0.iter().filter(|((key, _), _)| key == scope)
+            Ok(self.records.iter().filter(|((key, _), _)| key == scope)
                 .map(|(_, memory)| memory.clone()).collect())
         }
         fn delete(&mut self, scope: &str, id: &str) -> Result<bool, String> {
-            Ok(self.0.remove(&(scope.into(), id.into())).is_some())
+            Ok(self.records.remove(&(scope.into(), id.into())).is_some())
         }
+    }
+
+    #[test]
+    fn duplicate_create_reuses_id_without_writing() {
+        let mut manager = MemoryManager::new(Store::default());
+        let first = Memory { id: "first".into(), content: "Prefer short advice".into() };
+        assert_eq!(manager.create("mentor", &first).unwrap(), "first");
+        let duplicate = Memory { id: "second".into(), content: first.content.clone() };
+        assert_eq!(manager.create("mentor", &duplicate).unwrap(), "first");
+        assert_eq!(manager.store.writes, 1);
+        assert_eq!(manager.list("mentor").unwrap(), vec![first]);
+    }
+
+    #[test]
+    fn unknown_update_does_not_create_or_write() {
+        let mut manager = MemoryManager::new(Store::default());
+        let memory = Memory { id: "missing".into(), content: "new fact".into() };
+        assert!(manager.update("mentor", &memory).is_err());
+        assert_eq!(manager.store.writes, 0);
+        assert!(manager.list("mentor").unwrap().is_empty());
+    }
+
+    #[test]
+    fn unchanged_update_skips_write_but_changed_update_persists() {
+        let mut manager = MemoryManager::new(Store::default());
+        let mut memory = Memory { id: "name".into(), content: "Zhang".into() };
+        manager.create("mentor", &memory).unwrap();
+        manager.update("mentor", &memory).unwrap();
+        assert_eq!(manager.store.writes, 1);
+        memory.content = "Li".into();
+        manager.update("mentor", &memory).unwrap();
+        assert_eq!(manager.store.writes, 2);
+        assert_eq!(manager.list("mentor").unwrap(), vec![memory]);
+    }
+
+    #[test]
+    fn same_content_in_different_scopes_is_independent() {
+        let mut manager = MemoryManager::new(Store::default());
+        let memory = Memory { id: "name".into(), content: "Zhang".into() };
+        manager.create("mentor", &memory).unwrap();
+        let other = Memory { id: "other-name".into(), content: memory.content.clone() };
+        assert_eq!(manager.create("assistant", &other).unwrap(), "other-name");
+        assert_eq!(manager.store.writes, 2);
+        let correction = Memory { id: memory.id.clone(), content: "Li".into() };
+        assert!(manager.update("assistant", &correction).is_err());
+        assert_eq!(manager.store.writes, 2);
+        assert_eq!(manager.list("mentor").unwrap(), vec![memory]);
+        assert_eq!(manager.list("assistant").unwrap(), vec![other]);
     }
 
     #[test]

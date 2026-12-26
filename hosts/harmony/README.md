@@ -252,3 +252,6 @@ not normalized; semantic deduplication is not implemented.
 The Harmony create tool delegates duplicate detection to core. Hosts supply IDs
 and serialize writes per scope; create rejects ID collisions rather than replacing
 an unrelated record.
+
+The update tool delegates to core `MemoryManager::update`: unknown IDs fail
+without insertion, and unchanged content skips storage and history writes.

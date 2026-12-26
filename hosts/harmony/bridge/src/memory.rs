@@ -149,9 +149,6 @@ impl ToolHandler for MemoryTool {
             Operation::Update => {
                 if object.len() != 2 || !object.contains_key("id") { return Err("update_memory requires only id and content".into()); }
                 let id = value["id"].as_str().ok_or("Missing memory id")?;
-                if !records.iter().any(|m| m.id == id) {
-                    return Err("Memory ID not found in this agent; update did not create a record".into());
-                }
                 id.into()
             }
         };
@@ -159,7 +156,7 @@ impl ToolHandler for MemoryTool {
         let id = match self.operation {
             Operation::Create => self.memory.create(&self.scope, &memory)?,
             Operation::Update => {
-                self.memory.save(&self.scope, &memory)?;
+                self.memory.update(&self.scope, &memory)?;
                 memory.id
             }
         };
