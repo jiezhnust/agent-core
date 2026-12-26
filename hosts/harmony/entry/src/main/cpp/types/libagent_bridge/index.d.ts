@@ -6,3 +6,5 @@ export const listAgents: () => string;
 export const loadHistory: (configPath: string, agentId: string) => string;
 
 export const loadMemories: (configPath: string, agentId: string) => string;
+
+export const loadMemoryHistory: (configPath: string, agentId: string, memoryId: string) => string;

@@ -240,3 +240,7 @@ Facts overwritten before this feature cannot be recovered retroactively.
 
 Tests cover restart persistence, create/update/delete history, timestamps,
 unchanged writes, malformed history and agent isolation.
+
+Tapping a current memory card opens `MemoryHistory`, a separate read-only page.
+It loads scoped history through N-API and displays changes newest first, with
+local recording timestamps and old/new values. No model request is required.

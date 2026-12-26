@@ -120,6 +120,24 @@ pub unsafe extern "C" fn agent_memories(path: *const c_char, agent: *const c_cha
         .expect("JSON escapes NUL").into_raw()
 }
 
+/// Read-only memory change history. All inputs must be valid UTF-8 C strings.
+#[no_mangle]
+pub unsafe extern "C" fn agent_memory_history(path: *const c_char, agent: *const c_char, id: *const c_char) -> *mut c_char {
+    let result = (|| {
+        if path.is_null() || agent.is_null() || id.is_null() { return Err("Null input".to_owned()); }
+        let path = std::ffi::CStr::from_ptr(path).to_str().map_err(|_| "Invalid path")?;
+        let agent = std::ffi::CStr::from_ptr(agent).to_str().map_err(|_| "Invalid agent")?;
+        let id = std::ffi::CStr::from_ptr(id).to_str().map_err(|_| "Invalid memory ID")?;
+        let directory = std::path::Path::new(path).parent().ok_or("Invalid config path")?.join("memories");
+        let mut manager = agent_core::MemoryManager::new(memory::FileMemoryStore::new(directory));
+        let changes = manager.history(agent, id)?;
+        Ok(serde_json::json!({"ok":true,"changes":changes.iter().map(|m|
+            serde_json::json!({"before":m.before,"after":m.after,"recorded_at_ms":m.recorded_at_ms})).collect::<Vec<_>>()}).to_string())
+    })();
+    CString::new(result.unwrap_or_else(|error| serde_json::json!({"ok":false,"error":error}).to_string()))
+        .expect("JSON escapes NUL").into_raw()
+}
+
 struct TestModel;
 impl Model for TestModel {
     fn reply(&mut self, messages: &[Message], _: &[Tool]) -> Result<ModelResponse, String> {
