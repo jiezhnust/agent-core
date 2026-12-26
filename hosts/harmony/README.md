@@ -244,3 +244,11 @@ unchanged writes, malformed history and agent isolation.
 Tapping a current memory card opens `MemoryHistory`, a separate read-only page.
 It loads scoped history through N-API and displays changes newest first, with
 local recording timestamps and old/new values. No model request is required.
+
+Core `MemoryManager::create` reuses the existing ID for exactly identical content within the
+same scope, without writing a record or history entry. Whitespace and case are
+not normalized; semantic deduplication is not implemented.
+
+The Harmony create tool delegates duplicate detection to core. Hosts supply IDs
+and serialize writes per scope; create rejects ID collisions rather than replacing
+an unrelated record.

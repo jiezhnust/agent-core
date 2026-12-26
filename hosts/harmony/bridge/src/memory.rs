@@ -156,8 +156,14 @@ impl ToolHandler for MemoryTool {
             }
         };
         let memory = Memory { id, content: content.into() };
-        self.memory.save(&self.scope, &memory)?;
-        Ok(json!({"saved":true,"id":memory.id}).to_string())
+        let id = match self.operation {
+            Operation::Create => self.memory.create(&self.scope, &memory)?,
+            Operation::Update => {
+                self.memory.save(&self.scope, &memory)?;
+                memory.id
+            }
+        };
+        Ok(json!({"saved":true,"id":id}).to_string())
     }
 }
 pub fn create_memory(directory: PathBuf, scope: &str) -> Tool {

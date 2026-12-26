@@ -38,6 +38,24 @@ pub struct MemoryManager<S: MemoryStore> {
 impl<S: MemoryStore> MemoryManager<S> {
     pub fn new(store: S) -> Self { Self { store } }
 
+    /// Reuse an exact-content match within this scope, otherwise save a new record.
+    /// The host supplies a fresh ID. Callers must serialize writes per scope.
+    /// Returns the persisted ID; duplicate content never reaches store.save.
+    pub fn create(&mut self, scope: &str, memory: &Memory) -> Result<String, String> {
+        require_text(scope, "Memory scope")?;
+        require_text(&memory.id, "Memory ID")?;
+        require_text(&memory.content, "Memory content")?;
+        let records = self.store.list(scope)?;
+        if let Some(existing) = records.iter().find(|m| m.content == memory.content) {
+            return Ok(existing.id.clone());
+        }
+        if records.iter().any(|m| m.id == memory.id) {
+            return Err("Memory ID already exists; create cannot overwrite it".into());
+        }
+        self.store.save(scope, memory)?;
+        Ok(memory.id.clone())
+    }
+
     pub fn save(&mut self, scope: &str, memory: &Memory) -> Result<(), String> {
         require_text(scope, "Memory scope")?;
         require_text(&memory.id, "Memory ID")?;
