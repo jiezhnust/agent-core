@@ -289,7 +289,7 @@ fn remember(store: impl MemoryStore) -> Result<(), String> {
 }
 ```
 
-已提供契约、管理器与固定记忆上下文；鸿蒙宿主已实现 remember 工具与独立文件存储；
+已提供契约、管理器与固定记忆上下文；鸿蒙宿主已实现 create_memory/update_memory 工具与独立文件存储；
 也不自动抽取、检索或推断时效。原始会话仍由 SessionStore 保存，不写入该模块。
 
 
@@ -301,7 +301,7 @@ core 按 ID 稳定排序，在开头的 system 指令之后插入一次标记为
 字符和 token 预算均检查包含记忆的完整输入，协议适配层也看到同一份输入。
 
 每次 run 使用一份记忆快照，下次调用加载新快照即可更新或移除；空列表不插入。
-同步及可取消流式入口均已支持；鸿蒙宿主按用户轮次加载固定记忆，并提供 remember 工具。
+同步及可取消流式入口均已支持；鸿蒙宿主按用户轮次加载固定记忆，并提供 create_memory/update_memory 工具。
 因固定记忆可能变化，该入口在运行前后重置用量基准（保留预算），
 本次工具循环内仍复用服务端用量；跨次 run 暂重新估算，后续可按记忆版本优化。
 
@@ -313,4 +313,6 @@ core 按 ID 稳定排序，在开头的 system 指令之后插入一次标记为
 宿主实现 handler 并注入，函数及有状态闭包也可直接实现该接口。
 runner 和 SessionManager 接收 `&mut [Tool]` 以调用有状态 handler；
 模型及协议适配层仍只借用 `&[Tool]` 读取元数据。
-鸿蒙宿主的 remember handler 通过此接口调用自己的文件存储，core 不感知具体实现。
+鸿蒙宿主的记忆工具 handler 通过此接口调用自己的文件存储，core 不感知具体实现。
+
+模型输入中的固定记忆包含 ID 与内容；create_memory 由宿主生成 ID，update_memory 必须引用当前 agent 已有 ID，不存在时拒绝而不插入。

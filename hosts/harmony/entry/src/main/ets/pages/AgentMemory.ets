@@ -42,8 +42,12 @@ struct AgentMemory {
           Scroll() {
             Column({ space: 12 }) {
               ForEach(this.memories, (memory: MemoryRecord) => {
-                Text(memory.content).id(`memory-${memory.id}`).fontSize(17).lineHeight(28)
-                  .fontColor('#3B342B').copyOption(CopyOptions.InApp).width('100%').padding(20)
+                Column({ space: 8 }) {
+                  Text(memory.content).id(`memory-${memory.id}`).fontSize(17).lineHeight(28)
+                    .fontColor('#3B342B').copyOption(CopyOptions.InApp).width('100%')
+                  Text(`ID: ${memory.id}`).id(`memory-id-${memory.id}`).fontSize(12)
+                    .fontColor('#878078').copyOption(CopyOptions.InApp).width('100%')
+                }.alignItems(HorizontalAlign.Start).width('100%').padding(20)
                   .backgroundColor(this.agent.id === 'yangming' ? '#FCFAF6' : '#F6F7F8').borderRadius(16)
               }, (memory: MemoryRecord) => memory.id)
             }.width('100%')

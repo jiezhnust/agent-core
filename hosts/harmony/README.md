@@ -177,9 +177,14 @@ Verified on Pura 70 after signed build/install: empty and focused typed composer
 
 ## Phone memory tool
 
-The Rust phone host implements `remember`, backed by a separate private
-`files/memories/{agent}.json` version-1 file. The tool input is a JSON string
-containing `id` and `content`; a stable ID updates the same fact. Scope comes
+The Rust phone host implements `create_memory` and `update_memory`, backed by a
+separate private `files/memories/{agent}.json` version-1 file. Tool input remains
+a JSON string in the protocol's `input` parameter. Create accepts only `content`;
+the host generates a unique ID and returns it. Update requires `id` and `content`
+and rejects IDs absent from this agent instead of creating a new record.
+Existing IDs such as `user_name` remain supported. Fixed memory references
+include both IDs and content, sorted by ID, so the model can copy exact targets.
+Scope comes
 from the selected agent, never from model arguments. Writes flush and atomically
 replace the file; parse/I/O failures are returned as tool errors. Maximum 64
 memories per agent, 2000 characters per fact, IDs restricted to 64 ASCII
@@ -209,3 +214,5 @@ Agent name, portrait and memory scope come from the row whose info button was
 tapped. Chat UI, draft and per-agent conversation remain intact.
 
 Verified on Pura 70 after signed build/install: sidebar info opens agent details; the separate Yangming memory page displays the saved name; the general assistant shows the empty state without leaking Yangming memories. Back navigation returns to the original Yangming chat after inspecting either agent. Screenshot: build-logs/memory-page.png.
+
+Verified on Pura 70 after signed build/install: create_memory returned a generated ID, then update_memory replaced the fictional test fact under the same ID without growing the record count. Existing user_name was unchanged; test record removed. Workspace tests passed, including ID rendering, unknown-ID rejection and cross-agent update rejection.
