@@ -216,3 +216,27 @@ tapped. Chat UI, draft and per-agent conversation remain intact.
 Verified on Pura 70 after signed build/install: sidebar info opens agent details; the separate Yangming memory page displays the saved name; the general assistant shows the empty state without leaking Yangming memories. Back navigation returns to the original Yangming chat after inspecting either agent. Screenshot: build-logs/memory-page.png.
 
 Verified on Pura 70 after signed build/install: create_memory returned a generated ID, then update_memory replaced the fictional test fact under the same ID without growing the record count. Existing user_name was unchanged; test record removed. Workspace tests passed, including ID rendering, unknown-ID rejection and cross-agent update rejection.
+
+## Memory history
+
+The phone host exposes `memory_history` alongside `create_memory` and
+`update_memory`. Input is a JSON string such as `{"id":"user_name"}`.
+Scope is fixed by the host. Normal requests include current memory only;
+the model queries earlier values when asked about previous facts.
+
+Format version 2 stores `created_at_ms` and `updated_at_ms` on current records,
+and an ordered history of `memory_id`, `before`, `after`, `recorded_at_ms`.
+Timestamps are host-generated UTC Unix milliseconds: recording time, not
+necessarily when a real-world fact became true. Creation has no before value;
+deletion has no after value. Identical updates are no-ops. Deletion removes the
+current record but retains history; this is not a privacy erase operation.
+Current records and history use one atomic file replacement.
+
+The core defines `MemoryChange` and the store history contract. Files, clocks,
+JSON and model-facing tools remain in the host. Version-1 files are rejected
+without alteration; no compatibility or automatic migration is provided.
+Back up and explicitly migrate or reset old files before using this build.
+Facts overwritten before this feature cannot be recovered retroactively.
+
+Tests cover restart persistence, create/update/delete history, timestamps,
+unchanged writes, malformed history and agent isolation.

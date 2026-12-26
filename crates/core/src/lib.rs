@@ -19,4 +19,4 @@ pub mod session;
 pub use session::{Session, SessionStore, SessionId, SessionManager};
 
 pub mod memory;
-pub use memory::{Memory, MemoryStore, MemoryManager};
+pub use memory::{Memory, MemoryChange, MemoryStore, MemoryManager};

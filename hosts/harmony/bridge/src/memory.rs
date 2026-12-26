@@ -1,5 +1,5 @@
 //! Host-owned memory persistence and tool; core knows neither files nor JSON.
-use agent_core::{Memory, MemoryManager, MemoryStore, Tool, ToolHandler};
+use agent_core::{Memory, MemoryChange, MemoryManager, MemoryStore, Tool, ToolHandler};
 use serde_json::{json, Value};
 use std::{io::Write, path::PathBuf};
 
@@ -10,11 +10,39 @@ impl FileMemoryStore {
         crate::agents::definition(scope)?;
         Ok(self.directory.join(format!("{scope}.json")))
     }
-    fn write(&self, scope: &str, records: &[Memory]) -> Result<(), String> {
+    fn document(&self, scope: &str) -> Result<Value, String> {
+        let body = match std::fs::read_to_string(self.path(scope)?) {
+            Ok(body) => body,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(json!({"version":2,"memories":[],"history":[]})),
+            Err(e) => return Err(e.to_string()),
+        };
+        let value: Value = serde_json::from_str(&body).map_err(|_| "Invalid memory JSON")?;
+        if value["version"] != 2 { return Err("Unsupported memory version".into()); }
+        let records = value["memories"].as_array().ok_or("Missing memories")?;
+        if records.len() > 64 { return Err("Memory limit exceeded".into()); }
+        let mut ids = std::collections::HashSet::new();
+        for m in records {
+            let memory = Memory { id:m["id"].as_str().ok_or("Invalid memory ID")?.into(),
+                content:m["content"].as_str().ok_or("Invalid memory content")?.into() };
+            validate(&memory)?;
+            if m["created_at_ms"].as_u64().is_none() || m["updated_at_ms"].as_u64().is_none() {
+                return Err("Invalid memory timestamps".into());
+            }
+            if !ids.insert(memory.id) { return Err("Duplicate memory ID".into()); }
+        }
+        let history = value["history"].as_array().ok_or("Missing memory history")?;
+        for m in history {
+            if !m["memory_id"].is_string() || !(m["before"].is_null() || m["before"].is_string())
+                || !(m["after"].is_null() || m["after"].is_string())
+                || m["recorded_at_ms"].as_u64().is_none() {
+                return Err("Invalid memory history".into());
+            }
+        }
+        Ok(value)
+    }
+    fn write(&self, scope: &str, body: &Value) -> Result<(), String> {
         let path = self.path(scope)?;
         std::fs::create_dir_all(&self.directory).map_err(|e| e.to_string())?;
-        let body = json!({"version":1,"memories":records.iter().map(|m|
-            json!({"id":m.id,"content":m.content})).collect::<Vec<_>>()});
         let temp = path.with_extension("json.tmp");
         let mut file = std::fs::File::create(&temp).map_err(|e| e.to_string())?;
         file.write_all(body.to_string().as_bytes()).and_then(|_| file.sync_all()).map_err(|e| e.to_string())?;
@@ -32,47 +60,71 @@ fn validate(memory: &Memory) -> Result<(), String> {
     }
     Ok(())
 }
+fn now_ms() -> Result<u64, String> {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)
+        .map_err(|_| "System clock unavailable".to_string())?.as_millis().try_into().map_err(|_| "Timestamp overflow".into())
+}
+fn record_change(body: &mut Value, id: &str, before: Value, after: Value, time: u64) {
+    body["history"].as_array_mut().unwrap().push(json!({"memory_id":id,"before":before,"after":after,"recorded_at_ms":time}));
+}
 impl MemoryStore for FileMemoryStore {
     fn save(&mut self, scope: &str, memory: &Memory) -> Result<(), String> {
         validate(memory)?;
-        let mut records = self.list(scope)?;
-        if let Some(record) = records.iter_mut().find(|m| m.id == memory.id) { *record = memory.clone(); }
-        else {
+        let mut body = self.document(scope)?;
+        let time = now_ms()?;
+        let records = body["memories"].as_array_mut().unwrap();
+        let before;
+        if let Some(record) = records.iter_mut().find(|m| m["id"] == memory.id) {
+            if record["content"] == memory.content { return Ok(()); }
+            before = record["content"].clone();
+            record["content"] = json!(memory.content);
+            record["updated_at_ms"] = json!(time);
+        } else {
             if records.len() >= 64 { return Err("Memory limit reached (64)".into()); }
-            records.push(memory.clone());
+            before = Value::Null;
+            records.push(json!({"id":memory.id,"content":memory.content,"created_at_ms":time,"updated_at_ms":time}));
         }
-        self.write(scope, &records)
+        record_change(&mut body, &memory.id, before, json!(memory.content), time);
+        self.write(scope, &body)
     }
     fn list(&mut self, scope: &str) -> Result<Vec<Memory>, String> {
-        let body = match std::fs::read_to_string(self.path(scope)?) {
-            Ok(body) => body,
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(vec![]),
-            Err(e) => return Err(e.to_string()),
-        };
-        let value: Value = serde_json::from_str(&body).map_err(|_| "Invalid memory JSON")?;
-        if value["version"] != 1 { return Err("Unsupported memory version".into()); }
-        let values = value["memories"].as_array().ok_or("Missing memories")?;
-        if values.len() > 64 { return Err("Memory limit exceeded".into()); }
-        let mut records = Vec::<Memory>::new();
-        for value in values {
-            let memory = Memory {
-                id: value["id"].as_str().ok_or("Invalid memory ID")?.into(),
-                content: value["content"].as_str().ok_or("Invalid memory content")?.into(),
-            };
-            validate(&memory)?;
-            if records.iter().any(|m| m.id == memory.id) { return Err("Duplicate memory ID".into()); }
-            records.push(memory);
-        }
-        Ok(records)
+        let body = self.document(scope)?;
+        Ok(body["memories"].as_array().unwrap().iter().map(|m| Memory {
+            id:m["id"].as_str().unwrap().into(),content:m["content"].as_str().unwrap().into() }).collect())
+    }
+    fn history(&mut self, scope: &str, id: &str) -> Result<Vec<MemoryChange>, String> {
+        let body = self.document(scope)?;
+        Ok(body["history"].as_array().unwrap().iter().filter(|m| m["memory_id"] == id).map(|m| MemoryChange {
+            memory_id:id.into(),before:m["before"].as_str().map(str::to_owned),after:m["after"].as_str().map(str::to_owned),
+            recorded_at_ms:m["recorded_at_ms"].as_u64().unwrap() }).collect())
     }
     fn delete(&mut self, scope: &str, id: &str) -> Result<bool, String> {
-        let mut records = self.list(scope)?;
-        let before = records.len();
-        records.retain(|m| m.id != id);
-        if records.len() == before { return Ok(false); }
-        self.write(scope, &records)?;
+        let mut body = self.document(scope)?;
+        let records = body["memories"].as_array_mut().unwrap();
+        let Some(index) = records.iter().position(|m| m["id"] == id) else { return Ok(false); };
+        let old = records.remove(index);
+        record_change(&mut body, id, old["content"].clone(), Value::Null, now_ms()?);
+        self.write(scope, &body)?;
         Ok(true)
     }
+}
+struct HistoryTool { scope: String, memory: MemoryManager<FileMemoryStore> }
+impl ToolHandler for HistoryTool {
+    fn execute(&mut self, input: &str) -> Result<String, String> {
+        let value: Value = serde_json::from_str(input).map_err(|_| "Expected JSON object")?;
+        let object = value.as_object().ok_or("Expected JSON object")?;
+        if object.len() != 1 { return Err("memory_history accepts only id".into()); }
+        let id = value["id"].as_str().ok_or("Missing memory id")?;
+        let history = self.memory.history(&self.scope, id)?;
+        if history.is_empty() { return Err("No history for this ID in this agent".into()); }
+        Ok(json!({"id":id,"timestamp_format":"Unix milliseconds UTC","changes":history.iter().map(|m|
+            json!({"before":m.before,"after":m.after,"recorded_at_ms":m.recorded_at_ms})).collect::<Vec<_>>()}).to_string())
+    }
+}
+pub fn memory_history(directory: PathBuf, scope: &str) -> Tool {
+    Tool { name:"memory_history",
+        description:r#"Query previous values when the user asks about a past name, preference, or memory change. input is a JSON string: {"id":"user_name"}. Copy a real ID from pinned memory or tool results. Returns changes in save order, only for this agent. recorded time is not the time a fact became true. Never invent missing history."#,
+        execute:Box::new(HistoryTool { scope:scope.into(),memory:MemoryManager::new(FileMemoryStore::new(directory)) }) }
 }
 
 enum Operation { Create, Update }
@@ -175,6 +227,55 @@ mod tests {
         std::fs::write(dir.join("yangming.json"), "broken").unwrap();
         assert!(tool.execute.execute(r#"{"id":"style","content":"replacement"}"#).is_err());
         assert_eq!(std::fs::read_to_string(dir.join("yangming.json")).unwrap(), "broken");
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+}
+
+#[cfg(test)]
+mod history_tests {
+    use super::*;
+    #[test]
+    fn history_survives_restart_update_and_delete_and_is_scoped() {
+        let dir = std::env::temp_dir().join(format!("memory-history-{}",std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let mut store = FileMemoryStore::new(dir.clone());
+        let mut memory = Memory { id:"user_name".into(), content:"My name is Zhang".into() };
+        store.save("yangming", &memory).unwrap();
+        let first = store.document("yangming").unwrap();
+        let created = first["memories"][0]["created_at_ms"].as_u64().unwrap();
+        assert!(created > 0);
+        memory.content = "My name is Li".into();
+        store.save("yangming", &memory).unwrap();
+        store.save("yangming", &memory).unwrap(); // no-op is not a change
+        let mut restarted = FileMemoryStore::new(dir.clone());
+        let doc = restarted.document("yangming").unwrap();
+        assert_eq!(doc["memories"][0]["created_at_ms"], created);
+        assert!(doc["memories"][0]["updated_at_ms"].as_u64().unwrap() >= created);
+        let events = restarted.history("yangming", "user_name").unwrap();
+        assert_eq!(events.len(), 2);
+        assert_eq!(events[0].before, None);
+        assert_eq!(events[1].before.as_deref(), Some("My name is Zhang"));
+        assert_eq!(events[1].after.as_deref(), Some("My name is Li"));
+        let mut tool = memory_history(dir.clone(), "yangming");
+        let output = tool.execute.execute(r#"{"id":"user_name"}"#).unwrap();
+        let value:Value = serde_json::from_str(&output).unwrap();
+        assert_eq!(value["changes"][1]["before"], "My name is Zhang");
+        assert!(memory_history(dir.clone(),"assistant").execute.execute(r#"{"id":"user_name"}"#).is_err());
+        assert!(tool.execute.execute(r#"{"id":"user_name","scope":"assistant"}"#).is_err());
+        assert!(tool.execute.execute(r#"{"id":"missing"}"#).is_err());
+        assert!(restarted.delete("yangming","user_name").unwrap());
+        let events = restarted.history("yangming","user_name").unwrap();
+        assert_eq!(events.len(),3);
+        assert_eq!(events[2].before.as_deref(),Some("My name is Li"));
+        assert_eq!(events[2].after,None);
+        assert!(restarted.list("yangming").unwrap().is_empty());
+        // Malformed history must not be silently discarded during a write.
+        let path = dir.join("yangming.json");
+        let mut doc:Value = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+        doc["history"] = json!("broken");
+        std::fs::write(&path,doc.to_string()).unwrap();
+        assert!(restarted.save("yangming",&memory).is_err());
+        assert_eq!(std::fs::read_to_string(&path).unwrap(),doc.to_string());
         std::fs::remove_dir_all(dir).unwrap();
     }
 }

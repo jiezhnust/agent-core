@@ -44,7 +44,8 @@ impl Chat {
         let mut memory = agent_core::MemoryManager::new(crate::memory::FileMemoryStore::new(self.memory_directory.clone()));
         let memories = memory.list(&self.agent)?;
         let mut tools = [crate::tools::get_current_time(), crate::memory::create_memory(self.memory_directory.clone(), &self.agent),
-            crate::memory::update_memory(self.memory_directory.clone(), &self.agent)];
+            crate::memory::update_memory(self.memory_directory.clone(), &self.agent),
+            crate::memory::memory_history(self.memory_directory.clone(), &self.agent)];
         self.sessions.run_stream_cancellable_with_memories(self.id, input, &mut self.model, &mut tools, 4,
             &ContextBudget { max_chars: usize::MAX }, cancel, &memories, on_text)?;
         match self.sessions.get_session(self.id).and_then(|s| s.messages.last()) {

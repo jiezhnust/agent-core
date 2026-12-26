@@ -7,12 +7,24 @@ pub struct Memory {
     pub content: String,
 }
 
+/// A persisted change with a host-supplied UTC Unix millisecond timestamp.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MemoryChange {
+    pub memory_id: String,
+    pub before: Option<String>,
+    pub after: Option<String>,
+    pub recorded_at_ms: u64,
+}
+
 /// The host must isolate records by scope (for example, user + agent).
 /// Failures must be returned, never treated as an empty collection.
 pub trait MemoryStore {
     /// Insert or replace the record with this ID within the scope.
     fn save(&mut self, scope: &str, memory: &Memory) -> Result<(), String>;
     fn list(&mut self, scope: &str) -> Result<Vec<Memory>, String>;
+    fn history(&mut self, _scope: &str, _id: &str) -> Result<Vec<MemoryChange>, String> {
+        Err("Memory history is not supported by this store".into())
+    }
     /// Return false when the record does not exist.
     fn delete(&mut self, scope: &str, id: &str) -> Result<bool, String>;
 }
@@ -36,6 +48,12 @@ impl<S: MemoryStore> MemoryManager<S> {
     pub fn list(&mut self, scope: &str) -> Result<Vec<Memory>, String> {
         require_text(scope, "Memory scope")?;
         self.store.list(scope)
+    }
+
+    pub fn history(&mut self, scope: &str, id: &str) -> Result<Vec<MemoryChange>, String> {
+        require_text(scope, "Memory scope")?;
+        require_text(id, "Memory ID")?;
+        self.store.history(scope, id)
     }
 
     pub fn delete(&mut self, scope: &str, id: &str) -> Result<bool, String> {
