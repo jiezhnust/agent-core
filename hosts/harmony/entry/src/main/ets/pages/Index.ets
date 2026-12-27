@@ -66,6 +66,35 @@ struct MessageBubble {
 
 }
 
+@Component
+struct VoiceActivity {
+  @Prop immersive: boolean = false;
+  @State expanded: boolean = false;
+  private timer: number = -1;
+
+  aboutToAppear(): void {
+    this.timer = setTimeout(() => { this.expanded = true; }, 30);
+  }
+
+  aboutToDisappear(): void {
+    if (this.timer !== -1) { clearTimeout(this.timer); }
+  }
+
+  build() {
+    Row({ space: 3 }) {
+      Rect().width(3).height(this.expanded ? 16 : 8).radius(2)
+        .fill(this.immersive ? '#71675A' : '#626B76')
+        .animation({ duration: 520, iterations: -1, playMode: PlayMode.Alternate, curve: Curve.EaseInOut })
+      Rect().width(3).height(this.expanded ? 10 : 22).radius(2)
+        .fill(this.immersive ? '#71675A' : '#626B76')
+        .animation({ duration: 640, iterations: -1, playMode: PlayMode.Alternate, curve: Curve.EaseInOut })
+      Rect().width(3).height(this.expanded ? 20 : 10).radius(2)
+        .fill(this.immersive ? '#71675A' : '#626B76')
+        .animation({ duration: 580, iterations: -1, playMode: PlayMode.Alternate, curve: Curve.EaseInOut })
+    }.width(24).height(24).justifyContent(FlexAlign.Center).alignItems(VerticalAlign.Center)
+  }
+}
+
 @Entry
 @Component
 struct Index {
@@ -380,22 +409,26 @@ struct Index {
               .id('voiceStatus').fontSize(12).fontColor(this.voiceError ? '#A64B3D' : '#666B73')
               .width('100%').padding({ left: 12, right: 12 })
           }
-          Row({ space: 8 }) {
+          Row({ space: 4 }) {
             Button({ type: ButtonType.Circle }) {
               if (this.voiceState.length > 0) {
-                Rect().width(12).height(12).radius(2).fill('#A64B3D')
+                if (this.voiceState.startsWith('正在聆听')) {
+                  VoiceActivity({ immersive: this.immersive })
+                } else {
+                  LoadingProgress().width(22).height(22).color(this.immersive ? '#71675A' : '#626B76')
+                }
               } else {
                 Image(this.immersive ? $r('app.media.microphone_ink') : $r('app.media.microphone')).width(22).height(22)
               }
-            }.id('voiceInput').width(40).height(44).padding(0)
+            }.id('voiceInput').width(48).height(48).padding(0)
               .backgroundColor(Color.Transparent).enabled(!this.busy && this.historyError.length === 0)
               .accessibilityText(this.voiceState.length > 0 ? '结束语音输入' : '语音输入')
               .onClick(() => { this.dictate(); })
             TextArea({ text: this.input, placeholder: this.immersive ? '说说此刻的心事…' : '发消息…' })
               .enabled(this.voiceState.length === 0).id('chatInput').layoutWeight(1).fontSize(16).fontColor(this.immersive ? '#3B342B' : '#222222')
               .placeholderColor(this.immersive ? '#8A8780' : '#878B92').backgroundColor(Color.Transparent)
-              .constraintSize({ minHeight: 44, maxHeight: 144 })
-              .borderRadius(0).padding({ top: 12, bottom: 12, left: 12, right: 4 })
+              .lineHeight(24).constraintSize({ minHeight: 48, maxHeight: 144 })
+              .borderRadius(0).padding({ top: 12, bottom: 12, left: 0, right: 0 })
               .enterKeyType(EnterKeyType.NEW_LINE)
               .onFocus(() => { this.inputFocused = true; })
               .onBlur(() => { this.inputFocused = false; })
@@ -412,14 +445,14 @@ struct Index {
                   .fillColor(this.input.trim().length > 0 ? '#FFFFFF' : (this.immersive ? '#89857D' : '#9A9DA3'))
               }
             }
-              .id('sendMessage').width(44).height(44).padding(0)
+              .id('sendMessage').width(48).height(48).padding(0)
               .accessibilityText(this.busy ? '停止生成' : '发送消息')
               .backgroundColor(this.input.trim().length > 0 && !this.busy ? (this.immersive ? '#3B342B' : '#222222') : (this.immersive ? '#EEECE7' : '#E9EBEE'))
               .enabled(this.busy ? !this.stopRequested : this.input.trim().length > 0 && this.voiceState.length === 0 && this.historyError.length === 0)
               .onClick(() => { if (this.busy) { this.stop(); } else { this.send(); } })
           }
-          .id('messageComposer').alignItems(VerticalAlign.Bottom).padding(6).width('100%')
-          .backgroundColor(this.immersive ? '#FCFAF6' : '#F6F7F8').borderRadius(24)
+          .id('messageComposer').alignItems(VerticalAlign.Center).padding(4).width('100%')
+          .backgroundColor(this.immersive ? '#FCFAF6' : '#F6F7F8').borderRadius(28)
           .border({ width: 1, color: this.immersive ? (this.inputFocused ? '#AAA49A' : '#DEDAD2') : (this.inputFocused ? '#CDD1D8' : '#F0F1F3') })
         }
         .padding({ left: 16, right: 16, top: 8, bottom: 12 }).width('100%').backgroundColor(this.immersive ? '#F7F2E8' : '#FFFFFF')
