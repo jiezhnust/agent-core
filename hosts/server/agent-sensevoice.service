@@ -1,0 +1,20 @@
+[Unit]
+Description=SenseVoiceSmall CPU speech recognition
+After=network.target
+[Service]
+User=agentcore
+Group=agentcore
+EnvironmentFile=/etc/agent-core/service.env
+Environment=OPENBLAS_NUM_THREADS=1
+Environment=OMP_NUM_THREADS=1
+ExecStart=/opt/sensevoice-test/venv/bin/python /opt/agent-core/sensevoice_service.py
+Restart=on-failure
+RestartSec=5
+Nice=5
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+MemoryMax=850M
+[Install]
+WantedBy=multi-user.target

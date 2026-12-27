@@ -9,6 +9,10 @@ phone's earlier local sessions.
 - `GET /agents`: shared agent definitions (ID and name).
 - `POST /chat`: `{"agent":"yangming","input":"Hello"}`.
 - `GET /history/yangming`: user/assistant history for that agent.
+- `POST /asr`: 16 kHz mono signed PCM16 little-endian (`audio/pcm`),
+  returning editable text from the separate CPU SenseVoice worker.
+- `GET /asr/stream` (WebSocket upgrade): continuous PCM16 audio with server-side
+  Silero VAD and automatic utterance completion.
 
 All except health require `Authorization: Bearer <service token>`.
 This first version has one session per agent for one trusted owner. Requests
@@ -48,3 +52,38 @@ from the server to the phone yet. Phone cancellation stops its HTTP request,
 but does not currently cancel an already-running server model call. There is
 no public registration, multiple-user isolation, remote memory browser, or
 ESP32 audio protocol in this first host.
+
+## SenseVoice speech input
+
+`agent-sensevoice.service` runs `sensevoice_service.py` on loopback port 18081
+using the isolated `/opt/sensevoice-test/venv`, INT8 model, `tokens.txt`, and
+Silero v5 `silero_vad.onnx` under `/opt/sensevoice-test/model`.
+Dependencies are pinned in `requirements-sensevoice.txt`. The worker uses
+sherpa-onnx with one CPU thread and the same service token. The TLS frontend
+authenticates speech requests before forwarding audio. Audio is processed in
+memory, not saved. Neither worker port is exposed publicly:
+
+- `18081`: completed recordings (`/asr`).
+- `18082`: WebSocket utterance streaming (`/asr/stream`).
+
+In cloud mode, tap the microphone once and speak. The phone uploads PCM frames
+as they arrive. Approximately one second of silence after speech triggers VAD
+completion; the server sends `endpoint`, then a `final` transcript. The phone
+stops recording and fills the input box without sending a chat message.
+An optional second tap sends `{"type":"finish"}` to flush the utterance.
+The server sends `ready` before recording begins and `error` on failure.
+Text events are JSON; audio messages are binary 16 kHz mono PCM16 little-endian.
+
+The server accepts one streaming utterance at a time. Silence without speech
+times out after ten seconds of audio; recordings have a sixty-second safety
+limit. The phone bounds its unsent-audio queue to three seconds and cancels
+recording/connection when backgrounded or leaving the page. Certificate and
+hostname verification remain enabled. Explicit local mode retains system ASR.
+
+This is utterance-based recognition, not word-by-word model streaming:
+SenseVoice runs once on the speech segment produced by VAD. The microphone
+does not remain open after the transcript is returned.
+
+Validate worker behavior with `python -m unittest -v test_sensevoice_service
+test_sensevoice_stream` in the speech environment. Deployment copies both
+`sensevoice_service.py` and `sensevoice_stream.py` alongside the TLS frontend.

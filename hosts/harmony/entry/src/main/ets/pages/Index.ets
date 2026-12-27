@@ -376,7 +376,7 @@ struct Index {
 
         Column({ space: 6 }) {
           if (this.voiceState.length > 0 || this.voiceError.length > 0) {
-            Text(this.voiceError || `${this.voiceState} 再次点击麦克风结束`)
+            Text(this.voiceError || this.voiceState)
               .id('voiceStatus').fontSize(12).fontColor(this.voiceError ? '#A64B3D' : '#666B73')
               .width('100%').padding({ left: 12, right: 12 })
           }
