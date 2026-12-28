@@ -29,6 +29,12 @@ Do not publish the plain HTTP listener. `tls_frontend.py` terminates HTTPS on
 443 and proxies to loopback. It uses `AGENT_CERT` and `AGENT_CERT_KEY`.
 Example systemd units run both processes as the dedicated `agentcore` user.
 
+The HTTPS listener accepts plain TCP sockets and performs TLS handshakes inside
+bounded workers (32 connections, five-second handshake timeout). HTTP headers
+also have a fifteen-second timeout. An unfinished TLS connection must never
+block the accept loop. Run `python -m unittest -v test_tls_frontend` to verify
+this behavior; the regression tests create temporary certificates with OpenSSL.
+
 Deployment layout:
 
 - `/opt/agent-core/agent-server`: Linux binary.

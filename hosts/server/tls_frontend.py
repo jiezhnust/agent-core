@@ -7,6 +7,47 @@ import hmac
 import select
 import socket
 import time
+import threading
+
+
+class TlsServer(http.server.ThreadingHTTPServer):
+    """Accept TCP promptly; slow TLS or HTTP clients only occupy a bounded worker."""
+    daemon_threads = True
+    request_queue_size = 64
+
+    def __init__(self, address, handler, context, handshake_timeout=5, request_timeout=15,
+                 max_connections=32):
+        self.context = context
+        self.handshake_timeout = handshake_timeout
+        self.request_timeout = request_timeout
+        self.slots = threading.BoundedSemaphore(max_connections)
+        super().__init__(address, handler)
+
+    def process_request(self, request, client_address):
+        if not self.slots.acquire(blocking=False):
+            self.shutdown_request(request)
+            return
+        try:
+            super().process_request(request, client_address)
+        except Exception:
+            self.slots.release()
+            raise
+
+    def process_request_thread(self, request, client_address):
+        secured = None
+        try:
+            request.settimeout(self.handshake_timeout)
+            secured = self.context.wrap_socket(request, server_side=True)
+            secured.settimeout(self.request_timeout)
+            self.finish_request(secured, client_address)
+        except OSError:
+            # Includes incomplete TLS handshakes, HTTP header timeouts, and resets.
+            pass
+        except Exception:
+            self.handle_error(secured or request, client_address)
+        finally:
+            self.shutdown_request(secured or request)
+            self.slots.release()
 
 class Handler(http.server.BaseHTTPRequestHandler):
     def log_message(self, *_):
@@ -97,10 +138,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
     do_POST = forward
 
 if __name__ == '__main__':
-    server = http.server.ThreadingHTTPServer(('0.0.0.0', 443), Handler)
-    server.daemon_threads = True
     tls = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
     tls.minimum_version = ssl.TLSVersion.TLSv1_2
     tls.load_cert_chain(os.environ['AGENT_CERT'], os.environ['AGENT_CERT_KEY'])
-    server.socket = tls.wrap_socket(server.socket, server_side=True)
+    server = TlsServer(('0.0.0.0', 443), Handler, tls)
     server.serve_forever()
