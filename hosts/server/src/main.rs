@@ -1,5 +1,6 @@
 //! Minimal single-owner server host. Core owns neither HTTP nor filesystem I/O.
 mod agents;
+mod instances;
 mod session_store;
 mod tools;
 use agent_core::{context::{ContextBudget, ModelBudget}, Message, SessionId, SessionManager};
@@ -10,6 +11,7 @@ use std::{collections::BTreeMap, io::{Read, Write}, net::{TcpListener, TcpStream
 struct AgentService {
     model: HttpModel,
     sessions: SessionManager,
+    instances: instances::Instances,
     ids: BTreeMap<String, SessionId>,
     input_limit: u64,
 }
@@ -23,10 +25,12 @@ impl AgentService {
         let budget = ModelBudget::new(&model, 4096, 10)?;
         model.set_output_tokens(budget.output_tokens);
         Ok(Self { model, sessions:SessionManager::with_store(session_store::FileSessionStore::new(directory)),
+            instances:instances::Instances::from_config(config)?,
             ids:BTreeMap::new(), input_limit:budget.input_limit })
     }
     fn session(&mut self, agent: &str) -> Result<SessionId,String> {
-        let definition = agents::definition(agent)?;
+        let instance = self.instances.get(agent)?;
+        let definition = agents::definition(&instance.role_id)?;
         if let Some(id) = self.ids.get(agent) { return Ok(*id); }
         let id = match self.sessions.restore_session(agent,Some(self.input_limit))? {
             Some(id) => id,
@@ -36,11 +40,15 @@ impl AgentService {
         Ok(id)
     }
     fn chat(&mut self, request:&Value) -> Result<Value,String> {
-        let agent = request["agent"].as_str().unwrap_or("yangming");
+        let agent = match request.get("instance").or_else(|| request.get("agent")) {
+            Some(value) => value.as_str().ok_or("Instance must be a string")?,
+            None => "yangming",
+        };
         let input = request["input"].as_str().filter(|s| !s.trim().is_empty()).ok_or("Missing input")?;
         if input.chars().count() > 8000 { return Err("Input too long".into()); }
         let id = self.session(agent)?;
-        let mut tools = [tools::get_current_time()];
+        let instance = self.instances.get(agent)?;
+        let mut tools = tools::for_instance(instance);
         self.sessions.run(id,input,&mut self.model,&mut tools,6,&ContextBudget {max_chars:60000})?;
         let session = self.sessions.get_session(id).ok_or("Missing session")?;
         let start = session.messages.iter().rposition(|m| matches!(m,Message::User(_))).unwrap_or(0);
@@ -48,7 +56,7 @@ impl AgentService {
             Message::ToolCall {name,..} => Some(name.as_str()), _ => None,
         }).collect();
         let Some(Message::Assistant(answer)) = session.messages.last() else { return Err("No answer".into()); };
-        Ok(json!({"ok":true,"agent":agent,"answer":answer,"tool_calls":calls,"host":"server"}))
+        Ok(json!({"ok":true,"agent":instance.role_id,"instance":instance.id,"answer":answer,"tool_calls":calls,"host":"server"}))
     }
     fn history(&mut self, agent:&str) -> Result<Value,String> {
         let id = self.session(agent)?;
@@ -129,4 +137,34 @@ fn read_request(stream:&mut TcpStream) -> Result<(String,String,String,Vec<u8>),
     let mut body = vec![0;length];
     stream.read_exact(&mut body).map_err(|_| "Incomplete body")?;
     Ok((method,path,auth.unwrap_or_default(),body))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn instances_with_the_same_role_get_separate_stable_sessions() {
+        // Construct the host without metadata lookup or a real model request.
+        let config = json!({"instances":[
+            {"id":"toy-a","role_id":"assistant","device_type":"esp32","device_id":"board-a"},
+            {"id":"toy-b","role_id":"assistant","device_type":"esp32","device_id":"board-b"}
+        ]});
+        let mut service = AgentService {
+            model: HttpModel::new("https://example.invalid/chat/completions".into(),
+                                 "unused".into(), "unused".into()).unwrap(),
+            sessions: SessionManager::default(),
+            instances: instances::Instances::from_config(&config).unwrap(),
+            ids: BTreeMap::new(), input_limit: 4096,
+        };
+        let a = service.session("toy-a").unwrap();
+        let b = service.session("toy-b").unwrap();
+        assert_ne!(a, b);
+        assert_eq!(service.session("toy-a").unwrap(), a);
+        assert!(service.session("unknown").is_err());
+        assert_eq!(service.ids.len(), 2);
+        assert_eq!(service.sessions.get_session(a).unwrap().messages,
+                   service.sessions.get_session(b).unwrap().messages);
+        assert_eq!(tools::for_instance(service.instances.get("toy-a").unwrap()).len(), 1);
+    }
 }

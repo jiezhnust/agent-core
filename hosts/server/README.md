@@ -15,9 +15,44 @@ phone's earlier local sessions.
   Silero VAD and automatic utterance completion.
 
 All except health require `Authorization: Bearer <service token>`.
-This first version has one session per agent for one trusted owner. Requests
+This first version has one session per agent instance for one trusted owner. Requests
 execute serially. Model credentials and session files live only on the server.
 It provides the time tool; memory tools are not wired into this host yet.
+
+## Instances and tools
+
+`src/instances.rs` separates an instance's identity, reusable role, and device
+binding. Session storage keys and the in-memory session lookup use instance IDs,
+so two devices can use the same role without sharing a conversation.
+
+The private model configuration may include an `instances` array:
+
+```json
+{
+  "instances": [
+    {"id":"assistant","role_id":"assistant","device_type":"phone","device_id":"phone"},
+    {"id":"yangming","role_id":"yangming","device_type":"phone","device_id":"phone"},
+    {"id":"toy-a","role_id":"assistant","device_type":"esp32","device_id":"board-a"}
+  ]
+}
+```
+
+Without this array, the two existing phone instances are used with unchanged
+session keys. An explicit array replaces those defaults; keep the phone IDs
+above if the current app is used. IDs are manually provisioned at this stage,
+and roles must exist in the bundled `agents/` definitions. Invalid or duplicate
+instance IDs, unknown roles, and missing device IDs are rejected at startup.
+
+Use `POST /chat` with `{"instance":"toy-a","input":"Hello"}` and
+`GET /history/toy-a`. The phone's existing `agent` request field remains accepted
+as an instance selector. `/agents` lists reusable roles, not device instances.
+
+`src/tools/mod.rs` assembles tools per run. `server.rs` provides the working
+time tool; `phone.rs` and `esp32.rs` are the boundaries for device proxy handlers.
+They currently expose no device actions because device registration and command
+transport have not been implemented. Binding data is not device authentication;
+the existing single-owner service token still authorizes requests. No account,
+pairing, UUID provisioning, or instance-management HTTP API is introduced here.
 
 ## Running
 
