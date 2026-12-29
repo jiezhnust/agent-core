@@ -1,6 +1,7 @@
 import { AbilityConstant, ConfigurationConstant, UIAbility, Want } from '@kit.AbilityKit';
 import { hilog } from '@kit.PerformanceAnalysisKit';
 import { window } from '@kit.ArkUI';
+import { PhoneTunnel } from '../device/PhoneTunnel';
 
 const DOMAIN = 0x0000;
 
@@ -10,6 +11,7 @@ export default class EntryAbility extends UIAbility {
   }
 
   onDestroy(): void {
+    PhoneTunnel.shared.stop();
     hilog.info(DOMAIN, 'testTag', '%{public}s', 'Ability onDestroy');
   }
 
@@ -38,6 +40,7 @@ export default class EntryAbility extends UIAbility {
   }
 
   onForeground(): void {
+    PhoneTunnel.shared.startConfigured(this.context);
     // Ability has brought to foreground
     hilog.info(DOMAIN, 'testTag', '%{public}s', 'Ability onForeground');
   }

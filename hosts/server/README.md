@@ -128,3 +128,51 @@ does not remain open after the transcript is returned.
 Validate worker behavior with `python -m unittest -v test_sensevoice_service
 test_sensevoice_stream` in the speech environment. Deployment copies both
 `sensevoice_service.py` and `sensevoice_stream.py` alongside the TLS frontend.
+
+## Direct phone tunnel (development)
+
+```text
+Cloud Hypium → cloud HDC → 127.0.0.1:18889
+                              ↕ authenticated WSS /devices/phone/tunnel
+                         phone app → 127.0.0.1:<debugging port> → HDC daemon
+```
+
+`phone_tunnel.py` runs separately under `agent-phone-tunnel.service`. Install
+`websockets==15.0.1` in its Python environment (the current deployment reuses
+the speech venv). Copy the script beside `tls_frontend.py`, install the service,
+reload systemd, start the service, and restart the TLS frontend. The shared
+`AGENT_TOKEN` authenticates the single-owner phone; the phone validates the TLS
+certificate with `serviceCaPem`. Neither port 18083 nor 18889 is public.
+The tunnel forwards one HDC TCP stream, including binary data, with bounded
+queues. Cloud HDC creates UI-test RPC forwards locally, so Hypium requires no
+additional public ports. Core is unchanged; model phone tools are a separate step.
+
+In the phone's private `model.local.json`, set `phoneTunnelPort` to its current
+wireless debugging port. Omit this field to disable the tunnel. Launching or
+returning to the app starts the configured connection. Restart the app after
+changing configuration. Wireless debugging and system HDC trust are still
+required. The port may change and is currently configured manually. There is
+no automatic background reconnection or production device pairing yet.
+
+The app requests a background data-transfer task and records status in its
+private `bridge-diagnostics.log`; this is not a guarantee against suspension,
+lock-screen restrictions, network changes, or termination by the system.
+
+On the cloud, connect HDC to `127.0.0.1:18889`, then run:
+
+```sh
+python verify_phone_hypium.py
+```
+
+If using a nondefault HDC server, pass `--server-port PORT` and ensure **all**
+`hdc` CLI commands use that same server (a wrapper invoking `hdc -s PORT` works).
+Hypium's CLI forwarding commands otherwise may use the default server even
+when `connector_server` is supplied.
+
+Verified on Pura 70 (`HBN-AL00`) with USB physically disconnected and workstation
+`hdc list targets` empty: cloud Hypium opened Settings, clicked WLAN by text,
+verified “可用 WLAN”, returned, and reopened the agent app. This also exercised
+the phone relay while its app was backgrounded; it was a short functional test,
+not a long-running reliability test. No Wi-Fi settings were changed.
+
+Transport checks: `python -m unittest -v test_phone_tunnel test_tls_frontend`.

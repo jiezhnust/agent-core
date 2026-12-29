@@ -54,6 +54,9 @@ class Handler(http.server.BaseHTTPRequestHandler):
         pass
 
     def forward(self):
+        if self.command == 'GET' and self.path == '/devices/phone/tunnel':
+            self.stream_audio(port=18083, path='/devices/phone/tunnel', lifetime=None)
+            return
         if self.command == 'GET' and self.path == '/asr/stream':
             self.stream_audio()
             return
@@ -99,7 +102,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
         finally:
             connection.close()
 
-    def stream_audio(self):
+    def stream_audio(self, port=18082, path='/asr/stream', lifetime=80):
         # Tunnel WebSocket frames; protocol validation remains in websockets.
         self.protocol_version = 'HTTP/1.1'
         if not hmac.compare_digest(self.headers.get('Authorization', ''),
@@ -111,16 +114,16 @@ class Handler(http.server.BaseHTTPRequestHandler):
             return
         self.close_connection = True
         try:
-            with socket.create_connection(('127.0.0.1', 18082), timeout=5) as backend:
-                headers = ['GET /asr/stream HTTP/1.1', 'Host: 127.0.0.1:18082',
+            with socket.create_connection(('127.0.0.1', port), timeout=5) as backend:
+                headers = [f'GET {path} HTTP/1.1', f'Host: 127.0.0.1:{port}',
                            'Upgrade: websocket', 'Connection: Upgrade']
                 for key in ('Sec-WebSocket-Key', 'Sec-WebSocket-Version', 'Authorization'):
                     headers.append(f'{key}: {self.headers.get(key, "")}')
                 backend.sendall(('\r\n'.join(headers) + '\r\n\r\n').encode('latin-1'))
                 self.connection.settimeout(10)
                 backend.settimeout(10)
-                deadline = time.monotonic() + 80
-                while time.monotonic() < deadline:
+                deadline = time.monotonic() + lifetime if lifetime is not None else None
+                while deadline is None or time.monotonic() < deadline:
                     if self.connection.pending():
                         readable = [self.connection]
                     else:
