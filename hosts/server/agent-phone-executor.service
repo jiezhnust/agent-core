@@ -1,0 +1,13 @@
+[Unit]
+Description=Hypium phone tool executor
+After=agent-phone-tunnel.service
+[Service]
+User=root
+Environment=PATH=/opt/phone-control-test/bin:/usr/local/bin:/usr/bin:/bin
+Environment=LD_LIBRARY_PATH=/home/phonebridge/phone-agent-test
+WorkingDirectory=/opt/phone-control-test
+ExecStart=/opt/phone-control-test/bin/python /opt/agent-core/phone_executor.py
+Restart=on-failure
+RestartSec=5
+[Install]
+WantedBy=multi-user.target

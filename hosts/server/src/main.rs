@@ -49,14 +49,21 @@ impl AgentService {
         let id = self.session(agent)?;
         let instance = self.instances.get(agent)?;
         let mut tools = tools::for_instance(instance);
-        self.sessions.run(id,input,&mut self.model,&mut tools,6,&ContextBudget {max_chars:60000})?;
+        let cleanup = tools::PhoneReturn::track(instance, &mut tools);
+        let run_result = self.sessions.run(id,input,&mut self.model,&mut tools,16,&ContextBudget {max_chars:60000});
+        let returned = cleanup.finish();
+        if let Err(error) = run_result {
+            return Err(match returned { Err(cleanup) => format!("{error}; return to agent failed: {cleanup}"), _ => error });
+        }
+        let returned = returned.map_err(|e| format!("Task finished, but returning to agent failed: {e}"))?;
         let session = self.sessions.get_session(id).ok_or("Missing session")?;
         let start = session.messages.iter().rposition(|m| matches!(m,Message::User(_))).unwrap_or(0);
         let calls:Vec<_> = session.messages[start..].iter().filter_map(|m| match m {
             Message::ToolCall {name,..} => Some(name.as_str()), _ => None,
         }).collect();
         let Some(Message::Assistant(answer)) = session.messages.last() else { return Err("No answer".into()); };
-        Ok(json!({"ok":true,"agent":instance.role_id,"instance":instance.id,"answer":answer,"tool_calls":calls,"host":"server"}))
+        let answer = if returned { format!("{answer}\n\n任务结束后，已自动返回 Agent 应用。") } else { answer.clone() };
+        Ok(json!({"ok":true,"agent":instance.role_id,"instance":instance.id,"answer":answer,"tool_calls":calls,"host":"server","returned_to_agent":returned}))
     }
     fn history(&mut self, agent:&str) -> Result<Value,String> {
         let id = self.session(agent)?;

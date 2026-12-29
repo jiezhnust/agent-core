@@ -145,7 +145,8 @@ reload systemd, start the service, and restart the TLS frontend. The shared
 certificate with `serviceCaPem`. Neither port 18083 nor 18889 is public.
 The tunnel forwards one HDC TCP stream, including binary data, with bounded
 queues. Cloud HDC creates UI-test RPC forwards locally, so Hypium requires no
-additional public ports. Core is unchanged; model phone tools are a separate step.
+additional public ports. Core is unchanged; the server host exposes the phone
+tools described below.
 
 In the phone's private `model.local.json`, set `phoneTunnelPort` to its current
 wireless debugging port. Omit this field to disable the tunnel. Launching or
@@ -176,3 +177,74 @@ the phone relay while its app was backgrounded; it was a short functional test,
 not a long-running reliability test. No Wi-Fi settings were changed.
 
 Transport checks: `python -m unittest -v test_phone_tunnel test_tls_frontend`.
+
+## Cloud phone tools
+
+Instances bound to device ID `phone` receive `phone_read_layout`,
+`phone_launch_app`, `phone_click_text`, `phone_tap`, `phone_swipe`, and
+`phone_back`. Other phone IDs receive no tools until their executor is mapped;
+ESP32/server instances do not receive these phone tools.
+
+Rust tool handlers call `phone_executor.py` on **loopback 18084**. It validates
+the bound device, action and arguments, then sends the action to a persistent
+Hypium child process. One driver/connection is reused across sequential calls.
+The parent retains a 45-second per-call timeout and kills a stuck worker; the
+next request starts a new worker. Failed actions are never automatically replayed.
+No arbitrary shell endpoint is provided. Layout
+results preserve visible text, control IDs, bounds and checked state, capped
+at 160 nodes. Each successful action returns its **post-action layout** in
+`result.layout`; the model uses that to verify the result and choose its next
+action without an extra read call. An explicit read is still useful initially,
+after external UI changes, or when the returned state is uncertain. If layout
+capture fails after an action, the error preserves completion/uncertainty metadata
+and the driver is invalidated. The host permits up to 16
+model rounds for multi-step navigation.
+
+The current deployment installs Hypium `6.1.0.210` in
+`/opt/phone-control-test`, reuses the existing root-owned cloud HDC server on
+18711, and runs `agent-phone-executor.service` in that environment. Its PATH
+contains an `hdc` wrapper that always selects server port 18711; HDC's target
+is `127.0.0.1:18889`. HDC libraries are under
+`/home/phonebridge/phone-agent-test`. Provision these paths/server connection
+before starting the worker on another machine. Only the first call (or recovery
+after a failure) initializes a driver. Results include `connection_reused` and
+`elapsed_ms` for observing cold versus warm execution.
+
+The TLS unit Wants the agent service rather than Requires it: restarting
+`agent-core` leaves TLS and existing phone tunnels running. Restart TLS only
+when changing the frontend itself. Restarting TLS still breaks existing phone
+WebSockets; reopen the phone app to reconnect in the current implementation.
+
+Live test: the real Yangming cloud instance enabled dark mode using 13 phone
+tool calls. It detected that clicking the label had not enabled the switch,
+used layout coordinates to tap the switch, then verified `checked=true` and
+the selected dark appearance. An independent layout read confirmed the result.
+USB remained disconnected. This test changed the requested appearance setting;
+it did not change the existing eye-comfort setting.
+
+Worker validation: `python -m unittest -v test_phone_executor`.
+
+Persistent-driver verification on Pura 70 with USB disconnected: a cold read
+took 5.2 seconds; five subsequent actions reused the same driver and took
+1.1–2.4 seconds each, including post-action layout capture. The test opened
+Settings, entered WLAN, returned and reopened the agent app. It verified the
+expected page text directly from each action's returned layout without separate
+read calls and did not change network settings. These are executor timings;
+model response latency is additional.
+
+The real cloud agent also checked WLAN and returned to the assistant using four
+action calls with no standalone `phone_read_layout` calls. It navigated using
+the post-action layouts. No network configuration was changed.
+
+After any task that invokes a phone tool, the **server host** now performs a
+return-to-agent cleanup, on both successful and failed model runs. It launches
+`com.zj67.myapplication/EntryAbility` and verifies that the focused window belongs
+to that app. This internal `phone_return_to_agent` executor action is not exposed
+as another model tool and does not depend on the model remembering to return.
+Plain conversations that use no phone tools do not trigger it. Successful chat
+responses include `returned_to_agent`; if the return or focus verification fails,
+the host reports that failure rather than silently claiming completion.
+The phone-facing answer also appends the verified return status, because the
+model's answer was generated before this host cleanup. A live WLAN-read task
+that did not ask the model to return completed with `returned_to_agent=true`;
+the host reopened the app and verified its focused window after the model ended.

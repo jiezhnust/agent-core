@@ -1,7 +1,7 @@
 [Unit]
 Description=Agent Core TLS frontend
 After=agent-core.service
-Requires=agent-core.service
+Wants=agent-core.service
 [Service]
 User=agentcore
 Group=agentcore
