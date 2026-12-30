@@ -3,6 +3,7 @@ import { chat, cancelChat, listAgents, loadHistory } from 'libagent_bridge.so';
 import { common } from '@kit.AbilityKit';
 import { window, KeyboardAvoidMode } from '@kit.ArkUI';
 import { VoiceInput } from '../voice/VoiceInput';
+import { PhoneTunnel } from '../device/PhoneTunnel';
 import { ReplyMarkdown } from '../components/ReplyMarkdown';
 
 interface ChatResult { ok: boolean; cancelled?: boolean; answer?: string; error?: string; }
@@ -306,6 +307,7 @@ struct Index {
     let partial = '';
     try {
       const context = this.getUIContext().getHostContext() as common.UIAbilityContext;
+      await PhoneTunnel.shared.prepareTask(context);
       const result = JSON.parse(await chat(`${context.filesDir}/model.local.json`, input, (text: string) => {
         if (this.stopRequested) { return; }
         partial += text;

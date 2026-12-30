@@ -1,5 +1,5 @@
 //! Phone actions are implemented by a loopback Hypium worker, outside core.
-use agent_core::Tool;
+use agent_core::{Tool, ToolHandler, ToolError};
 use serde_json::{json, Value};
 use std::{io::{Read, Write}, net::TcpStream, time::Duration};
 
@@ -15,8 +15,22 @@ pub fn available(device_id: &str) -> Vec<Tool> {
         ("phone_back", "Press Back and return the updated layout. input: {}. Use the returned layout for the next step."),
     ].into_iter().map(|(name, description)| {
         let device = device_id.to_owned();
-        Tool { name, description, execute: Box::new(move |input: &str| call(&device, name, input)) }
+        Tool { name, description, execute: Box::new(PhoneHandler { device, action: name }) }
     }).collect()
+}
+
+struct PhoneHandler { device: String, action: &'static str }
+impl ToolHandler for PhoneHandler {
+    fn execute(&mut self, input: &str) -> Result<String, ToolError> {
+        call(&self.device, self.action, input).map_err(classify_error)
+    }
+}
+fn classify_error(error: String) -> ToolError {
+    let fatal = serde_json::from_str::<Value>(&error).ok()
+        .is_some_and(|value| value["fatal"] == true);
+    if fatal || error == "Phone executor is unavailable" || error == "Phone action timed out or disconnected" {
+        ToolError::Fatal(error)
+    } else { ToolError::Recoverable(error) }
 }
 
 fn call(device: &str, action: &str, input: &str) -> Result<String, String> {
@@ -61,5 +75,10 @@ mod tests {
         assert_eq!(tools.len(), 7);
         assert!(tools[0].execute.execute("not json").is_err());
         assert!(tools[0].execute.execute("[]").is_err());
+    }
+    #[test]
+    fn timeout_stops_run_but_missing_text_can_be_recovered() {
+        assert!(matches!(classify_error(r#"{"fatal":true,"error":"timeout"}"#.into()), ToolError::Fatal(_)));
+        assert!(matches!(classify_error(r#"{"error":"text not found"}"#.into()), ToolError::Recoverable(_)));
     }
 }

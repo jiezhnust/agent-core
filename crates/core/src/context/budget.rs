@@ -7,6 +7,10 @@ pub struct ContextBudget {
 }
 
 impl ContextBudget {
+    /// Use the session's model-derived token budget without a character cutoff.
+    /// The host must configure a token input limit on the session separately.
+    pub const fn token_only() -> Self { Self { max_chars: usize::MAX } }
+
     pub fn check(&self, messages: &[Message]) -> Result<(), String> {
         let count = messages.iter().fold(0usize, |total, message| {
             let fields: &[&str] = match message {

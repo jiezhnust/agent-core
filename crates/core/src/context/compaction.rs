@@ -84,6 +84,45 @@ pub(crate) fn compact_with_model(messages: &[Message], previous: Option<&Compact
 mod flow_tests {
     use super::*;
     use crate::{Session, Model, ModelReply, ModelResponse, Tool, context::ContextBudget};
+
+    struct TokenModel { overflow: bool, summaries: usize }
+    impl Model for TokenModel {
+        fn limits(&self) -> Result<crate::ModelLimits, String> {
+            Ok(crate::ModelLimits { context_window: 1000, max_output_tokens: 100 })
+        }
+        fn estimate_prompt(&self, messages: &[Message], _: &[Tool]) -> Result<Option<u64>, String> {
+            let summary_request = matches!(&messages[0], Message::System(s) if s.starts_with("Summarize"));
+            let summarized = messages.iter().any(|m| matches!(m, Message::User(s) if s.starts_with("Earlier conversation summary")));
+            Ok(Some(if summary_request || summarized { 100 } else if self.overflow { 801 } else { 799 }))
+        }
+        fn reply(&mut self, messages: &[Message], tools: &[Tool]) -> Result<ModelResponse, String> {
+            if matches!(&messages[0], Message::System(s) if s.starts_with("Summarize")) {
+                assert!(tools.is_empty());
+                self.summaries += 1;
+                Ok(ModelReply::FinalAnswer("Earlier facts".into()).into())
+            } else {
+                Ok(ModelReply::FinalAnswer("done".into()).into())
+            }
+        }
+    }
+    #[test]
+    fn model_derived_token_limit_drives_compaction_without_character_cutoff() {
+        for overflow in [false, true] {
+            let mut model = TokenModel { overflow, summaries: 0 };
+            let budget = super::super::ModelBudget::new(&model, 100, 10).unwrap();
+            assert_eq!(budget.input_limit, 800);
+            let mut session = Session::new(vec![Message::System("rules".into()),
+                Message::User("old".repeat(21_000)), Message::Assistant("old answer".into()),
+                Message::User("latest".into())]);
+            let original = session.messages.clone();
+            session.usage.set_input_budget(Some(budget.input_limit));
+            crate::run(&mut session, &mut model, &mut [], 3, &ContextBudget::token_only()).unwrap();
+            assert_eq!(model.summaries, usize::from(overflow));
+            assert_eq!(session.compaction.is_some(), overflow);
+            assert_eq!(&session.messages[..original.len()], original.as_slice());
+            assert_eq!(session.messages.last(), Some(&Message::Assistant("done".into())));
+        }
+    }
     struct Summarizer { calls: usize, bad: bool }
     impl Model for Summarizer {
         fn reply(&mut self, messages: &[Message], tools: &[Tool]) -> Result<ModelResponse, String> {

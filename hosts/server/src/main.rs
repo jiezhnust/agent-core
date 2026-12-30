@@ -3,6 +3,7 @@ mod agents;
 mod instances;
 mod session_store;
 mod tools;
+mod deadline;
 use agent_core::{context::{ContextBudget, ModelBudget}, Message, SessionId, SessionManager};
 use agent_model_http::HttpModel;
 use serde_json::{json, Value};
@@ -24,6 +25,8 @@ impl AgentService {
         let mut model = HttpModel::new(url, field("apiKey")?, field("model")?)?;
         let budget = ModelBudget::new(&model, 4096, 10)?;
         model.set_output_tokens(budget.output_tokens);
+        println!("model budget context_tokens={} output_tokens={} margin_tokens={} input_tokens={}",
+            budget.limits.context_window, budget.output_tokens, budget.margin, budget.input_limit);
         Ok(Self { model, sessions:SessionManager::with_store(session_store::FileSessionStore::new(directory)),
             instances:instances::Instances::from_config(config)?,
             ids:BTreeMap::new(), input_limit:budget.input_limit })
@@ -50,9 +53,17 @@ impl AgentService {
         let instance = self.instances.get(agent)?;
         let mut tools = tools::for_instance(instance);
         let cleanup = tools::PhoneReturn::track(instance, &mut tools);
-        let run_result = self.sessions.run(id,input,&mut self.model,&mut tools,16,&ContextBudget {max_chars:60000});
+        let started = std::time::Instant::now();
+        let deadline = deadline::Deadline::new(Duration::from_secs(180));
+        let run_result = self.sessions.run_stream_cancellable(id,input,&mut self.model,&mut tools,16,
+            &ContextBudget::token_only(), &deadline.cancel, |_| {});
+        let expired = deadline.cancel.is_cancelled();
+        drop(deadline);
         let returned = cleanup.finish();
+        println!("task instance={agent} elapsed_ms={} run_ok={} return_ok={}",
+                 started.elapsed().as_millis(), run_result.is_ok(), returned.is_ok());
         if let Err(error) = run_result {
+            let error = if expired { "任务超过 180 秒，已停止继续调用模型和手机操作。请先确认手机状态，再决定是否重试。".to_owned() } else { error };
             return Err(match returned { Err(cleanup) => format!("{error}; return to agent failed: {cleanup}"), _ => error });
         }
         let returned = returned.map_err(|e| format!("Task finished, but returning to agent failed: {e}"))?;
@@ -149,6 +160,14 @@ fn read_request(stream:&mut TcpStream) -> Result<(String,String,String,Vec<u8>),
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn phone_layout_history_is_not_limited_to_sixty_thousand_characters() {
+        let messages = [Message::User("x".repeat(60_503))];
+        assert!(ContextBudget::token_only().check(&messages).is_ok());
+        // Removing the character cutoff does not remove model token checks.
+        assert!(agent_core::context::TokenBudget { input_limit: Some(100) }.check(101).is_err());
+    }
 
     #[test]
     fn instances_with_the_same_role_get_separate_stable_sessions() {

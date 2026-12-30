@@ -83,7 +83,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
         if len(body) != length:
             self.send_error(400)
             return
-        connection = http.client.HTTPConnection('127.0.0.1', 18081 if asr else 18080, timeout=40 if asr else 150)
+        # Host run budget 180s + at most one 50s action + one 50s cleanup.
+        connection = http.client.HTTPConnection('127.0.0.1', 18081 if asr else 18080, timeout=40 if asr else 310)
         try:
             connection.request(self.command, self.path, body, {
                 'Authorization': self.headers.get('Authorization', ''),

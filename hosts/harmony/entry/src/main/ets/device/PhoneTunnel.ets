@@ -48,6 +48,7 @@ export class PhoneTunnel {
     this.diagnosticPath = `${context.filesDir}/bridge-diagnostics.log`;
     if (this.diagnosticsRegistered) { return; }
     backgroundTaskManager.on('continuousTaskCancel', (info) => {
+      this.backgroundContext = undefined;
       this.log(`后台任务被撤销：${JSON.stringify(info)}`);
     });
     backgroundTaskManager.on('continuousTaskSuspend', (info) => {
@@ -297,5 +298,22 @@ export class PhoneTunnel {
     if (context) {
       backgroundTaskManager.stopBackgroundRunning(context).catch(() => {});
     }
+  }
+
+  // Renew only for a user-initiated task, while the application is foreground.
+  async prepareTask(context: common.UIAbilityContext): Promise<void> {
+    if (!this.enabled) { return; }
+    const previous = this.backgroundContext;
+    this.backgroundContext = undefined;
+    if (previous) { await backgroundTaskManager.stopBackgroundRunning(previous).catch(() => {}); }
+    const agent = await wantAgent.getWantAgent({
+      wants: [{ bundleName: 'com.zj67.myapplication', abilityName: 'EntryAbility' }],
+      operationType: wantAgent.OperationType.START_ABILITY,
+      requestCode: 0, wantAgentFlags: [wantAgent.WantAgentFlags.UPDATE_PRESENT_FLAG]
+    });
+    await backgroundTaskManager.startBackgroundRunning(context,
+      backgroundTaskManager.BackgroundMode.DATA_TRANSFER, agent);
+    this.backgroundContext = context;
+    this.log('用户发起任务，后台数据传输授权已重新申请');
   }
 }

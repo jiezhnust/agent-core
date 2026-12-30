@@ -238,7 +238,7 @@ class PersistentWorker:
             return self.pipe.recv()
         except (TimeoutError, EOFError, BrokenPipeError, OSError) as error:
             self.close()
-            return {'ok': False, 'error': str(error)[:300], 'state_uncertain': True,
+            return {'ok': False, 'fatal': True, 'error': '手机控制连接超时或已中断，已停止本次任务；请检查手机是否锁屏或后台运行被系统暂停。', 'state_uncertain': True,
                     'note': 'Worker reset. Read layout before retrying; the action may have executed.'}
 
 

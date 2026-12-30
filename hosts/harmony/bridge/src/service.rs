@@ -19,7 +19,8 @@ pub fn request(path:&str, agent:&str, input:Option<&str>, cancel:&CancellationTo
         let pem = config["serviceCaPem"].as_str().ok_or("Missing service trust certificate")?;
         let cert = reqwest::Certificate::from_pem(pem.as_bytes()).map_err(|_| "Invalid service certificate")?;
         let client = reqwest::Client::builder().add_root_certificate(cert)
-            .redirect(reqwest::redirect::Policy::none()).timeout(Duration::from_secs(150))
+            .redirect(reqwest::redirect::Policy::none()).connect_timeout(Duration::from_secs(10))
+            .timeout(Duration::from_secs(if input.is_some() { 330 } else { 30 }))
             .build().map_err(|_| "Cannot create service client")?;
         let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build().map_err(|_| "Cannot create service runtime")?;
         cancel.check()?;
@@ -30,7 +31,13 @@ pub fn request(path:&str, agent:&str, input:Option<&str>, cancel:&CancellationTo
                         .header("Content-Type","application/json")
                         .body(json!({"agent":agent,"input":text}).to_string()).send().await,
                     None => client.get(format!("{base}/history/{agent}")).bearer_auth(token).send().await,
-                }.map_err(|_| "Agent service request failed")?;
+                }.map_err(|error| if error.is_timeout() {
+                    "云端请求超时。请先查看手机状态，不要重复发送可能已经执行的任务。"
+                } else if error.is_connect() {
+                    "无法连接云端服务，请检查网络、服务地址和证书。"
+                } else {
+                    "云端连接在接收结果前中断。任务可能已执行，请先查看手机状态。"
+                })?;
                 let status = response.status();
                 let body = response.text().await.map_err(|_| "Cannot read service response")?;
                 let result:Value = serde_json::from_str(&body).map_err(|_| "Invalid service response")?;

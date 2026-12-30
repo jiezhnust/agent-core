@@ -164,6 +164,22 @@ or ability destruction cancels retries; authentication rejection stops retries
 until configuration is corrected. OS suspension/termination still limits when
 phone-side timers can run.
 
+The app renews its background data-transfer authorization when the user sends
+a task, so an old idle grant is not relied on for a new phone-control run.
+HarmonyOS can still revoke authorization; this is not an unlimited background
+execution guarantee. A phone-worker timeout stops the run rather than inviting
+repeated model retries. Runs have a 180-second cancellation budget; an in-flight
+tool and return-to-app cleanup may finish afterward. Frontend and phone request
+timeouts are 310 and 330 seconds respectively to allow this bounded cleanup.
+Transport errors distinguish timeout, connection failure and interruption; a
+lost response does not imply that an action never executed.
+
+Context capacity and automatic compaction are driven by the model-derived
+token budget: context window minus reserved output and a 10% safety margin.
+The cloud host uses `ContextBudget::token_only()` with that session token
+limit; there is no separate character cutoff. Existing compaction summarizes
+completed older turns; it cannot yet shrink one oversized unfinished turn.
+
 The app requests a background data-transfer task and records status in its
 private `bridge-diagnostics.log`; this is not a guarantee against suspension,
 lock-screen restrictions, network changes, or termination by the system.
