@@ -153,7 +153,16 @@ wireless debugging port. Omit this field to disable the tunnel. Launching or
 returning to the app starts the configured connection. Restart the app after
 changing configuration. Wireless debugging and system HDC trust are still
 required. The port may change and is currently configured manually. There is
-no automatic background reconnection or production device pairing yet.
+no production device pairing yet. While the app process remains alive, dropped
+WebSocket connections reconnect automatically with exponential backoff (about
+1, 2, 4, 8, 16, then 30 seconds, plus small jitter). Only one retry timer is
+scheduled; late callbacks from an old socket cannot tear down a new connection.
+Connection attempts time out after 15 seconds, and WebSocket ping/pong detects
+silent failures. An authenticated connection resets the backoff. Temporary
+disconnects retain the existing background data-transfer task. Explicit stop
+or ability destruction cancels retries; authentication rejection stops retries
+until configuration is corrected. OS suspension/termination still limits when
+phone-side timers can run.
 
 The app requests a background data-transfer task and records status in its
 private `bridge-diagnostics.log`; this is not a guarantee against suspension,
@@ -181,7 +190,7 @@ Transport checks: `python -m unittest -v test_phone_tunnel test_tls_frontend`.
 ## Cloud phone tools
 
 Instances bound to device ID `phone` receive `phone_read_layout`,
-`phone_launch_app`, `phone_click_text`, `phone_tap`, `phone_swipe`, and
+`phone_list_apps`, `phone_launch_app`, `phone_click_text`, `phone_tap`, `phone_swipe`, and
 `phone_back`. Other phone IDs receive no tools until their executor is mapped;
 ESP32/server instances do not receive these phone tools.
 
@@ -189,7 +198,9 @@ Rust tool handlers call `phone_executor.py` on **loopback 18084**. It validates
 the bound device, action and arguments, then sends the action to a persistent
 Hypium child process. One driver/connection is reused across sequential calls.
 The parent retains a 45-second per-call timeout and kills a stuck worker; the
-next request starts a new worker. Failed actions are never automatically replayed.
+next request starts a new worker. Mutating actions are never automatically replayed.
+After a stale RPC connection fails, read-only layout/app-list queries reconnect
+and retry once within the existing per-call timeout.
 No arbitrary shell endpoint is provided. Layout
 results preserve visible text, control IDs, bounds and checked state, capped
 at 160 nodes. Each successful action returns its **post-action layout** in
@@ -199,6 +210,15 @@ after external UI changes, or when the returned state is uncertain. If layout
 capture fails after an action, the error preserves completion/uncertainty metadata
 and the driver is invalidated. The host permits up to 16
 model rounds for multi-step navigation.
+
+`phone_list_apps` reads installed bundles using the system bundle manager,
+without navigating the UI. Input supports package-ID substring `query`, `offset`
+and `limit` (default 20, maximum 30). It returns installed/matched counts,
+`next_offset`, package IDs, available labels and real launcher ability/module
+entries from launcher skills. Some localized labels remain resource references;
+these have `name: null` and `label_resource` rather than an invented app name.
+Filtering currently matches package IDs, not unresolved Chinese labels. App
+metadata is cached for five minutes; the package list is refreshed on each call.
 
 The current deployment installs Hypium `6.1.0.210` in
 `/opt/phone-control-test`, reuses the existing root-owned cloud HDC server on
@@ -213,7 +233,7 @@ after a failure) initializes a driver. Results include `connection_reused` and
 The TLS unit Wants the agent service rather than Requires it: restarting
 `agent-core` leaves TLS and existing phone tunnels running. Restart TLS only
 when changing the frontend itself. Restarting TLS still breaks existing phone
-WebSockets; reopen the phone app to reconnect in the current implementation.
+WebSockets; the phone now reconnects automatically while its process can run.
 
 Live test: the real Yangming cloud instance enabled dark mode using 13 phone
 tool calls. It detected that clicking the label had not enabled the switch,
@@ -248,3 +268,11 @@ The phone-facing answer also appends the verified return status, because the
 model's answer was generated before this host cleanup. A live WLAN-read task
 that did not ask the model to return completed with `returned_to_agent=true`;
 the host reopened the app and verified its focused window after the model ended.
+
+Reconnect fault injection with the new phone build passed both in the foreground
+and with Settings in front: a service restart recovered in about 1.4 seconds;
+after a four-second outage the background app reconnected about 3.7 seconds
+after service startup, read the layout again and returned to the agent. No app
+reopening was needed. USB was attached during these reconnect-specific tests;
+the disconnected-USB reconnect variant has not yet been run. The earlier direct
+tunnel/control tests above were performed with USB disconnected.

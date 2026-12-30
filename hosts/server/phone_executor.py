@@ -15,7 +15,14 @@ def validate(request):
     action, args = request.get('action'), request.get('args')
     if not isinstance(args, dict):
         raise ValueError('Expected args object')
-    if action == 'phone_launch_app':
+    if action == 'phone_list_apps':
+        if not isinstance(args.get('query', ''), str) or len(args.get('query', '')) > 160:
+            raise ValueError('Invalid package query')
+        for field, default, low, high in [('offset', 0, 0, 10000), ('limit', 20, 1, 30)]:
+            value = args.get(field, default)
+            if type(value) is not int or not low <= value <= high:
+                raise ValueError('Invalid pagination')
+    elif action == 'phone_launch_app':
         for field in ('bundle', 'ability'):
             if not isinstance(args.get(field), str) or not re.fullmatch(r'[A-Za-z0-9_.]{1,160}', args[field]):
                 raise ValueError('Invalid app identifier')
@@ -32,6 +39,19 @@ def validate(request):
     elif action not in ('phone_read_layout', 'phone_back', 'phone_return_to_agent'):
         raise ValueError('Unknown phone action')
     return action, args
+
+
+def app_details(bundle, raw):
+    info = json.loads(raw[raw.index('{'):])
+    label = info.get('applicationInfo', {}).get('label') or info.get('label') or ''
+    entries = []
+    for module in info.get('hapModuleInfos', []):
+        for ability in module.get('abilityInfos', []):
+            home = any('entity.system.home' in skill.get('entities', []) for skill in ability.get('skills', []))
+            if home and ability.get('enabled', True):
+                entries.append({'ability': ability['name'], 'module': module.get('name', '')})
+    return {'bundle': bundle, 'name': label if label and not label.startswith('$') else None,
+            'label_resource': label if label.startswith('$') else None, 'launch_entries': entries}
 
 
 def compact_layout(tree):
@@ -79,6 +99,7 @@ class PhoneExecutor:
     def __init__(self, factory=connect_driver, selector=text_selector):
         self.factory, self.selector = factory, selector
         self.driver = None
+        self.app_cache = {}
 
     def close(self):
         driver, self.driver = self.driver, None
@@ -91,7 +112,39 @@ class PhoneExecutor:
         self.driver.shell(f'uitest dumpLayout -p {path}')
         return compact_layout(json.loads(self.driver.shell(f'cat {path}')))
 
+    def list_apps(self, args):
+        output = self.driver.shell('bm dump -a')
+        packages = sorted(set(line.strip() for line in output.splitlines()
+                              if re.fullmatch(r'[A-Za-z0-9_]+(?:\.[A-Za-z0-9_]+)+', line.strip())))
+        if not packages:
+            raise RuntimeError('Could not read installed app list')
+        query = args.get('query', '').casefold()
+        matches = [bundle for bundle in packages if query in bundle.casefold()]
+        offset, limit = args.get('offset', 0), args.get('limit', 20)
+        apps = []
+        for bundle in matches[offset:offset + limit]:
+            cached = self.app_cache.get(bundle)
+            if not cached or time.monotonic() - cached[0] > 300:
+                try:
+                    info = app_details(bundle, self.driver.shell(f'bm dump -n {bundle}'))
+                except (ValueError, KeyError, TypeError):
+                    info = {'bundle': bundle, 'name': None, 'launch_entries': [], 'metadata_unavailable': True}
+                self.app_cache[bundle] = (time.monotonic(), info)
+            apps.append(self.app_cache[bundle][1])
+        return {'apps': apps, 'total_installed': len(packages), 'total_matches': len(matches),
+                'offset': offset, 'next_offset': offset + len(apps) if offset + len(apps) < len(matches) else None,
+                'note': 'query matches package IDs. Null names are unresolved resources, not absent apps. Launch entries come from launcher skills; never invent missing entries.'}
+
     def execute(self, request):
+        result = self.execute_once(request)
+        if not result['ok'] and request['action'] in ('phone_read_layout', 'phone_list_apps'):
+            # A reopened tunnel invalidates old RPC sockets. Only read-only
+            # queries may be retried; never replay a click/launch/tap.
+            result = self.execute_once(request)
+            result['reconnected'] = True
+        return result
+
+    def execute_once(self, request):
         action, args = validate(request)
         started = time.monotonic()
         reused = self.driver is not None
@@ -99,6 +152,9 @@ class PhoneExecutor:
         try:
             if self.driver is None:
                 self.driver = self.factory()
+            if action == 'phone_list_apps':
+                return {'ok': True, 'result': self.list_apps(args), 'connection_reused': reused,
+                        'elapsed_ms': round((time.monotonic() - started) * 1000)}
             if action == 'phone_launch_app':
                 self.driver.start_app(args['bundle'], args['ability'])
             elif action == 'phone_click_text':
@@ -124,7 +180,7 @@ class PhoneExecutor:
             # Drop a potentially broken connection. Reconnect on the NEXT call only.
             self.close()
             return {'ok': False, 'error': str(error)[:300],
-                    'action_completed': executed, 'state_uncertain': action != 'phone_read_layout',
+                    'action_completed': executed, 'state_uncertain': action not in ('phone_read_layout', 'phone_list_apps'),
                     'note': 'Read the current layout before retrying any action; actions are never replayed automatically.'}
 
 

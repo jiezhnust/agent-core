@@ -27,9 +27,14 @@ export class PhoneTunnel {
   private backgroundContext: common.UIAbilityContext | undefined = undefined;
   private diagnosticPath: string = '';
   private diagnosticsRegistered: boolean = false;
+  private enabled: boolean = false;
+  private retryContext?: common.UIAbilityContext;
+  private retryTimer: number = -1;
+  private connectTimer: number = -1;
+  private retryAttempt: number = 0;
 
   async startConfigured(context: common.UIAbilityContext): Promise<void> {
-    if (this.running) { return; }
+    if (this.enabled) { return; }
     try {
       const config = JSON.parse(fileIo.readTextSync(`${context.filesDir}/model.local.json`)) as Provision;
       if (!config.phoneTunnelPort) { return; }
@@ -91,6 +96,16 @@ export class PhoneTunnel {
     if (enableBackground) { this.setupDiagnostics(context as common.UIAbilityContext); }
     this.stop();
     this.host = host; this.port = port;
+    this.enabled = true;
+    this.retryContext = context;
+    await this.connect(context, enableBackground).catch((error: Error) => {
+      this.log(`连接失败：${error.message}`);
+      this.scheduleReconnect();
+    });
+  }
+
+  private async connect(context: common.UIAbilityContext, enableBackground: boolean = true): Promise<void> {
+    if (!this.enabled || this.ws) { return; }
     const config = JSON.parse(fileIo.readTextSync(`${context.filesDir}/model.local.json`)) as Provision;
     if (!config.serviceUrl.startsWith('https://') || config.serviceToken.length < 24 || !config.serviceCaPem) {
       throw new Error('Missing encrypted tunnel configuration');
@@ -102,8 +117,10 @@ export class PhoneTunnel {
     this.onStatus('正在连接…');
     const ws = webSocket.createWebSocket();
     this.ws = ws;
+    this.connectTimer = setTimeout(() => { this.disconnected(ws, '连接超时'); }, 15000);
     ws.on('open', () => {
       if (this.ws !== ws) { return; }
+      this.clearConnectTimer();
       this.onStatus('加密通道已连接'); this.log('WSS 连接成功，已验证服务器证书');
     });
     ws.on('message', (error, data: string | ArrayBuffer) => {
@@ -115,17 +132,19 @@ export class PhoneTunnel {
     ws.on('close', (error, result) => {
       if (this.ws !== ws) { return; }
       this.log(`WSS 关闭详情：${JSON.stringify(error)} ${JSON.stringify(result)}`);
-      this.running = false; this.closeTcp();
-      this.releaseBackground();
-      this.onStatus('已断开，请重新连接'); this.log('云端通道已关闭');
+      if (result.code === 1008) {
+        this.log('云端拒绝认证，停止重试；请检查配置'); this.stop(); return;
+      }
+      this.disconnected(ws, '云端通道已关闭');
     });
-    ws.on('error', (error) => { if (this.ws === ws) { this.log(`通道错误：${error.code}`); } });
+    ws.on('error', (error) => { this.disconnected(ws, `通道错误：${error.code}`); });
     try {
       await ws.connect(`${config.serviceUrl.replace('https://', 'wss://')}/devices/phone/tunnel`, {
         header: { 'Authorization': `Bearer ${config.serviceToken}` }, caPath: caPath,
         skipServerCertVerification: false, pingInterval: 15, pongTimeout: 10
       });
-      if (enableBackground) { try {
+      if (this.ws !== ws || !this.enabled) { return; }
+      if (enableBackground && !this.backgroundContext) { try {
         const agent = await wantAgent.getWantAgent({
           wants: [{ bundleName: 'com.zj67.myapplication', abilityName: 'EntryAbility' }],
           operationType: wantAgent.OperationType.START_ABILITY,
@@ -142,7 +161,36 @@ export class PhoneTunnel {
       } catch (error) {
         this.log(`后台任务申请失败，仅前台可用：${JSON.stringify(error)}`);
       } }
-    } catch (error) { this.stop(); throw new Error(JSON.stringify(error)); }
+    } catch (error) { this.disconnected(ws, '建立连接失败'); }
+  }
+
+  private clearConnectTimer(): void {
+    if (this.connectTimer !== -1) { clearTimeout(this.connectTimer); this.connectTimer = -1; }
+  }
+
+  private disconnected(ws: webSocket.WebSocket, reason: string): void {
+    if (this.ws !== ws) { return; }
+    this.ws = undefined; this.running = false;
+    this.clearConnectTimer(); this.closeTcp();
+    ws.close().catch(() => {});
+    this.log(reason);
+    // Keep the existing background task across a transient network outage.
+    this.scheduleReconnect();
+  }
+
+  private scheduleReconnect(): void {
+    const context = this.retryContext;
+    if (!this.enabled || !context || this.retryTimer !== -1) { return; }
+    const delay = Math.min(30000, 1000 * Math.pow(2, Math.min(this.retryAttempt++, 5))) + Math.floor(Math.random() * 250);
+    this.onStatus(`连接已断开，${Math.ceil(delay / 1000)} 秒后自动重连`);
+    this.log(`自动重连计划：第 ${this.retryAttempt} 次，等待 ${delay}ms`);
+    this.retryTimer = setTimeout(() => {
+      this.retryTimer = -1;
+      if (!this.enabled) { return; }
+      this.connect(context).catch((error: Error) => {
+        this.log(`重连失败：${error.message}`); this.scheduleReconnect();
+      });
+    }, delay);
   }
 
   private async control(raw: string): Promise<void> {
@@ -177,6 +225,7 @@ export class PhoneTunnel {
     } else if (message.type === 'close' && message.id === this.streamId) {
       this.closeTcp();
     } else if (message.type === 'result' || message.type === 'status') {
+      if (message.type === 'status') { this.retryAttempt = 0; }
       this.log(message.text ?? message.type);
       if (message.type === 'result') { this.onResult(message.text ?? '无返回内容'); }
     }
@@ -189,33 +238,33 @@ export class PhoneTunnel {
     if (!tcp || id !== this.streamId) { return; }
     const data = packet.slice(4);
     if (this.pendingInputBytes + data.byteLength > 8 * 1024 * 1024) {
-      this.log('接收队列超过上限，已断开'); this.stop(); return;
+      this.log('接收队列超过上限，已断开'); if (this.ws) { this.disconnected(this.ws, '接收队列溢出'); } return;
     }
     this.pendingInputBytes += data.byteLength;
     this.inQueue = this.inQueue.then(async () => {
       try {
         if (this.tcp === tcp && this.streamId === id) { await tcp.send({ data: data }); }
       } finally { this.pendingInputBytes -= data.byteLength; }
-    }).catch((error: Error) => { this.log(`转发失败：${error.message}`); this.closeTcp(); });
+    }).catch((error: Error) => { this.log(`转发失败：${error.message}`); if (this.tcp === tcp) { this.closeTcp(); } });
   }
 
   private sendBytes(data: ArrayBuffer): void {
     const ws = this.ws;
     if (!ws || !this.running) { return; }
     if (this.pendingBytes + data.byteLength > 8 * 1024 * 1024) {
-      this.log('转发队列超过上限，已断开'); this.stop(); return;
+      this.disconnected(ws, '发送队列溢出'); return;
     }
     this.pendingBytes += data.byteLength;
     this.outQueue = this.outQueue.then(async () => {
       try { if (this.ws === ws && this.running) { await ws.send(data); } }
       finally { this.pendingBytes -= data.byteLength; }
-    }).catch((error: Error) => { this.log(`发送失败：${error.message}`); this.stop(); });
+    }).catch((error: Error) => { this.disconnected(ws, `发送失败：${error.message}`); });
   }
 
   private sendControl(message: Control): void {
     const ws = this.ws;
     if (ws && this.running) {
-      ws.send(JSON.stringify(message)).catch(() => { this.log('控制消息发送失败'); });
+      ws.send(JSON.stringify(message)).catch(() => { this.disconnected(ws, '控制消息发送失败'); });
     }
   }
 
@@ -232,6 +281,9 @@ export class PhoneTunnel {
   }
 
   stop(): void {
+    this.enabled = false; this.retryContext = undefined; this.retryAttempt = 0;
+    if (this.retryTimer !== -1) { clearTimeout(this.retryTimer); this.retryTimer = -1; }
+    this.clearConnectTimer();
     this.running = false; this.closeTcp();
     this.releaseBackground();
     const ws = this.ws; this.ws = undefined;

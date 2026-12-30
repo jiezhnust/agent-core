@@ -6,6 +6,7 @@ use std::{io::{Read, Write}, net::TcpStream, time::Duration};
 pub fn available(device_id: &str) -> Vec<Tool> {
     if device_id != "phone" { return Vec::new(); }
     [
+        ("phone_list_apps", "Query installed phone apps and launcher entries without changing the UI. input: {\"query\":\"alipay\",\"offset\":0,\"limit\":20}. query filters package IDs, not Chinese labels; omit for all apps. limit 1-30. Returns package IDs, available names (null if resource unresolved), launch entries and next_offset. Use these exact identifiers to launch apps; do not invent missing names or entries."),
         ("phone_read_layout", "Read connected phone UI text, bounds and checked state. input: {}. Every successful phone action already returns the updated layout; use that to plan/verify, without a redundant read. Read explicitly initially, after external UI changes, or if the returned state is uncertain."),
         ("phone_launch_app", "Launch a phone app and return its updated layout. input: {\"bundle\":\"com.huawei.hmos.settings\",\"ability\":\"com.huawei.hmos.settings.MainAbility\"}. Agent app: com.zj67.myapplication / EntryAbility. Use the returned layout for the next step; no separate read needed."),
         ("phone_click_text", "Click exact visible text and return the updated layout. input: {\"text\":\"WLAN\"}. Use the latest returned layout; do not guess text. Verify the effect from this result, without a separate read."),
@@ -57,7 +58,7 @@ mod tests {
     fn tools_are_bound_and_reject_invalid_input_without_execution() {
         assert!(available("another-phone").is_empty());
         let mut tools = available("phone");
-        assert_eq!(tools.len(), 6);
+        assert_eq!(tools.len(), 7);
         assert!(tools[0].execute.execute("not json").is_err());
         assert!(tools[0].execute.execute("[]").is_err());
     }

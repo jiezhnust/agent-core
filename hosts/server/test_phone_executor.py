@@ -1,7 +1,7 @@
 import json
 import unittest
 from unittest.mock import patch
-from phone_executor import PhoneExecutor, compact_layout, validate
+from phone_executor import PhoneExecutor, app_details, compact_layout, validate
 
 
 class FakeDriver:
@@ -41,6 +41,48 @@ def request(action, args=None):
 
 
 class ExecutorTests(unittest.TestCase):
+    def test_stale_read_connection_recovers_once_without_replaying_mutations(self):
+        drivers = [FakeDriver(), FakeDriver()]
+        executor = PhoneExecutor(lambda: drivers.pop(0))
+        self.assertTrue(executor.execute(request('phone_read_layout'))['ok'])
+        old = executor.driver
+        old.fail_layout = True
+        result = executor.execute(request('phone_read_layout'))
+        self.assertTrue(result['ok'])
+        self.assertTrue(result['reconnected'])
+        self.assertTrue(old.closed)
+        self.assertEqual(executor.driver.actions, [])
+
+    def test_app_list_is_paginated_cached_and_does_not_touch_ui(self):
+        class AppsDriver(FakeDriver):
+            queries = 0
+            def shell(self, command):
+                if command == 'bm dump -a':
+                    return 'ID: 100:\n com.example.a\n com.example.b\n'
+                self.queries += 1
+                return json.dumps({'applicationInfo': {'label': 'Example'}, 'hapModuleInfos': []})
+        driver = AppsDriver()
+        executor = PhoneExecutor(lambda: driver)
+        result = executor.execute(request('phone_list_apps', {'limit': 1}))['result']
+        self.assertEqual(result['total_installed'], 2)
+        self.assertEqual(result['next_offset'], 1)
+        self.assertEqual(result['apps'][0]['bundle'], 'com.example.a')
+        executor.execute(request('phone_list_apps', {'query': '.a'}))
+        self.assertEqual(driver.queries, 1)
+        self.assertEqual(driver.actions, [])
+
+    def test_app_metadata_uses_real_launcher_skill_and_marks_resource_names(self):
+        info = {'applicationInfo': {'label': '$string:app_name'}, 'hapModuleInfos': [
+            {'name': 'entry', 'abilityInfos': [
+                {'name': 'InternalAbility', 'skills': []},
+                {'name': 'RealEntry', 'skills': [{'entities': ['entity.system.home']}]},
+            ]}]}
+        result = app_details('com.example.app', 'header:\n' + json.dumps(info))
+        self.assertIsNone(result['name'])
+        self.assertEqual(result['launch_entries'], [{'ability': 'RealEntry', 'module': 'entry'}])
+        with self.assertRaises(ValueError):
+            validate(request('phone_list_apps', {'limit': 1000}))
+
     def test_return_to_agent_launches_fixed_app_and_requires_foreground_verification(self):
         driver = FakeDriver()
         executor = PhoneExecutor(lambda: driver)
