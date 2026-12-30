@@ -101,7 +101,7 @@ run(&mut session, &mut model, &tools, 4, &budget)?;
 
 演示使用预设模型响应与虚拟页面，不调用真实模型或手机。目的是先看清消息流；后续由宿主替换模型与工具实现，接入真实场景。
 
-本版使用 Rust 标准库、同步调用和文本参数，支持宿主提供 `Message::System`，没有提示词模板管理、自定义 JSON Schema 或上下文压缩；鸿蒙宿主提供 JSON 文件持久化。支持协作式取消流式请求；循环上限本身不能中断正在执行的模型或工具调用。出错时可从宿主持有的消息列表检查中间轨迹，但这不等于支持安全恢复任务。已验证鸿蒙宿主构建与真机运行；ESP32 构建尚未验证。
+本版使用 Rust 标准库、同步调用和文本参数，支持宿主提供 `Message::System`，没有提示词模板管理或自定义 JSON Schema；鸿蒙宿主提供 JSON 文件持久化。支持协作式取消流式请求；循环上限本身不能中断正在执行的模型或工具调用。出错时可从宿主持有的消息列表检查中间轨迹，但这不等于支持安全恢复任务。已验证鸿蒙宿主构建与真机运行；ESP32 构建尚未验证。
 
 ## 第二课：最小模型协议转换
 
@@ -206,7 +206,7 @@ OpenAI 适配器将 `usage.prompt_tokens` 和 `usage.completion_tokens` 转换�
 
 为保持现有调用兼容，`ContextUsage` 暂时持有 `TokenBudget`，原有设置与检查方法委托预算模块执行。预算模块的 `ModelBudget::new(model, requested_output, margin_percent)` 通过 `Model::limits()` 查询一次容量，保存容量、输出预留、安全余量与输入上限。切换模型或策略时重新创建；用量检查不会重新查询容量。
 
-上下文压缩位于 `context/compaction.rs`。runner 在请求超预算时触发内置模型摘要流程，保留最近一轮与完整工具配对；缩减后的请求通过预算检查后，由 runner 将摘要和覆盖边界写入会话。原始历史保持不变。`ContextCompressor` 仍作为独立扩展接口保留。
+上下文压缩位于 `context/compaction.rs`。runner 在请求超预算时触发内置模型摘要流程，保留近期上下文与完整工具配对，支持当前任务内的旧工具批次摘要；缩减后的请求通过预算检查后，由 runner 将摘要和覆盖边界写入会话。原始历史保持不变。`ContextCompressor` 仍作为独立扩展接口保留。
 
 桌面宿主启动时，以输出预留 4096、安全余量 10% 创建 `ModelBudget`。预算模块通过 `Model::limits()` 获取容量并计算输入上限。桌面 `HttpModel` 负责查询同一服务的 `/models`，协议适配层读取 `context_window`、`max_output_tokens`；这些是服务扩展字段，缺失或无效时明确报错，不猜测容量。
 
@@ -342,13 +342,27 @@ recoverable; implement `ToolHandler` to explicitly return a fatal error.
 
 ### Minimal context compaction
 
-When a request exceeds the character or estimated input-token budget, core can
-use the injected model to summarize completed older turns with no tools. The
-latest user turn and its tool interactions remain intact. Summary generation
-consumes one model turn and is not streamed to the chat output. Its request must
-also fit the configured budget; this first version does not chunk oversized
-transcripts. If there is no completed older turn, the original overflow remains
-an error.
+When a request exceeds its configured budget, core uses the injected model to
+summarize older context with tools disabled. It first summarizes completed older
+user turns. If none remain, it can summarize completed tool batches inside the
+current task, retaining a recent suffix of whole batches (target: 15,000 estimated
+tokens, capped at one quarter of the session input budget). At least the latest
+batch remains intact, even if it exceeds that target. Boundaries never split a
+parallel tool-call/result batch. The summary preserves the objective, constraints,
+progress, outcomes and next steps; earlier observations may be stale.
+
+Summary generation consumes one model turn and is not streamed to chat. Its
+request and the rebuilt context must both fit their budgets. When the original
+summary request exceeds its budget, a bounded fallback builds
+a labelled text transcript, shortening fields at Unicode character boundaries
+(2048, 512, then 128 characters). It can omit older complete message/tool groups,
+but retains the latest group, user objectives and previous summary. Truncation
+and omissions are explicit; partial JSON is never sent as a real tool result.
+Every candidate is checked against character and model token budgets. Model
+estimation failures are propagated, not treated as overflow. If the minimum
+request or rebuilt context cannot fit, it stops without installing the candidate.
+No chunked summarization is implemented. This borrows OpenCode's summary-plus-recent-
+context approach, not its complete V2 implementation.
 
 `Session.compaction` stores a summary and an exclusive `covered` message index.
 Original `Session.messages` are retained. Requests use leading system instructions,

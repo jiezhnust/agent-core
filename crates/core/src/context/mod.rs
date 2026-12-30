@@ -4,6 +4,7 @@ mod budget;
 mod token;
 mod usage;
 mod compaction;
+mod summary_input;
 
 pub use assembly::{assemble, with_memories, ModelInput};
 pub use budget::{ContextBudget, TokenBudget, ModelBudget};

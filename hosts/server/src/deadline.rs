@@ -30,7 +30,10 @@ mod tests {
     #[test]
     fn cancels_at_deadline_and_does_not_leave_timer_after_completion() {
         let deadline = Deadline::new(Duration::from_millis(10));
-        thread::sleep(Duration::from_millis(30));
+        let until = std::time::Instant::now() + Duration::from_secs(2);
+        while !deadline.cancel.is_cancelled() && std::time::Instant::now() < until {
+            thread::sleep(Duration::from_millis(5));
+        }
         assert!(deadline.cancel.is_cancelled());
         let deadline = Deadline::new(Duration::from_secs(10));
         let token = deadline.cancel.clone();

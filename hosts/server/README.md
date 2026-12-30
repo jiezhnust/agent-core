@@ -177,8 +177,8 @@ lost response does not imply that an action never executed.
 Context capacity and automatic compaction are driven by the model-derived
 token budget: context window minus reserved output and a 10% safety margin.
 The cloud host uses `ContextBudget::token_only()` with that session token
-limit; there is no separate character cutoff. Existing compaction summarizes
-completed older turns; it cannot yet shrink one oversized unfinished turn.
+limit; there is no separate character cutoff. Compaction summarizes completed older turns, then older complete tool batches
+inside a long task when needed, preserving recent batches and original history.
 
 The app requests a background data-transfer task and records status in its
 private `bridge-diagnostics.log`; this is not a guarantee against suspension,
