@@ -4,6 +4,7 @@ use agent_openai_adapter as openai;
 use reqwest::Client;
 use std::time::Duration;
 use futures::StreamExt;
+mod provider_error;
 #[cfg(test)]
 mod cancellation_tests;
 
@@ -52,6 +53,7 @@ impl HttpModel {
 }
 
 impl Model for HttpModel {
+    fn error_kind(&self, error: &str) -> agent_core::ModelErrorKind { provider_error::classify(error) }
     fn stream(&mut self, messages: &[Message], tools: &[Tool], on_text: &mut dyn FnMut(&str)) -> Result<ModelResponse, String> {
         self.stream_cancellable(messages, tools, &CancellationToken::default(), on_text)
     }
@@ -68,7 +70,7 @@ impl Model for HttpModel {
             let response = self.client.post(&self.url).bearer_auth(&self.api_key)
                 .header("Content-Type", "application/json").body(body.to_string()).send().await
                 .map_err(|_| "Model streaming HTTP request failed")?;
-            if !response.status().is_success() { return Err(format!("Model HTTP status: {}", response.status())); }
+            if !response.status().is_success() { return Err(provider_error::from_response(response).await); }
             if !response.headers().get("content-type").and_then(|v| v.to_str().ok())
                 .is_some_and(|v| v.split(';').next().unwrap_or("").trim().eq_ignore_ascii_case("text/event-stream")) {
                 return Err("Expected text/event-stream response".into());
@@ -114,7 +116,7 @@ impl Model for HttpModel {
             let response = self.client.post(&self.url).bearer_auth(&self.api_key)
                 .header("Content-Type", "application/json").body(body.to_string()).send().await
                 .map_err(|_| "Model HTTP request failed or timed out")?;
-            if !response.status().is_success() { return Err(format!("Model HTTP status: {}", response.status())); }
+            if !response.status().is_success() { return Err(provider_error::from_response(response).await); }
             let body = response.text().await.map_err(|_| "Failed to read model response")?;
             openai::parse_response(&body)
         })

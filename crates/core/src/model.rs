@@ -15,7 +15,12 @@ pub enum ModelReply {
 }
 
 /// 真实模型适配或测试模型都实现这个接口。
+#[derive(Debug, PartialEq, Eq)]
+pub enum ModelErrorKind { ContextLimit, Other }
+
 pub trait Model {
+    /// Protocol integrations classify errors; core never guesses from provider text.
+    fn error_kind(&self, _error: &str) -> ModelErrorKind { ModelErrorKind::Other }
     /// Integrations must override this to interrupt active I/O. The fallback
     /// only checks cancellation before and after the existing blocking call.
     fn stream_cancellable(&mut self, messages: &[Message], tools: &[Tool], cancel: &crate::CancellationToken,

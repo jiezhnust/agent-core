@@ -364,6 +364,19 @@ request or rebuilt context cannot fit, it stops without installing the candidate
 No chunked summarization is implemented. This borrows OpenCode's summary-plus-recent-
 context approach, not its complete V2 implementation.
 
+Model integrations classify failures through `Model::error_kind` (default:
+`Other`). On a `ContextLimit` rejection, runner may compact and retry once per
+run, within the existing loop limit. A second rejection, cancellation, unrelated
+failure, or already-emitted streaming text stops recovery. Only the rejected
+model request is retried: previously executed tools are never replayed. A failed
+compaction candidate does not replace the existing summary. If nothing can be
+compacted, the original rejection is returned.
+
+The shared HTTP integration recognizes explicit OpenAI-compatible context-limit
+error codes in HTTP 400/413 JSON bodies (bounded to 64 KiB). It does not guess
+from arbitrary error prose or treat every 400/413 as context overflow. Other
+provider-specific codes and in-stream error events are not yet classified.
+
 `Session.compaction` stores a summary and an exclusive `covered` message index.
 Original `Session.messages` are retained. Requests use leading system instructions,
 the summary, and the uncovered history (plus host-supplied memory references).

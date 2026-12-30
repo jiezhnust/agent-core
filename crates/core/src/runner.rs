@@ -87,6 +87,7 @@ fn run_loop(
     memories: &[crate::Memory],
 ) -> Result<(), String> {
     let Session { messages, usage: context, compaction } = session;
+    let mut recovered_context_limit = false;
     for _ in 0..max_turns {
         cancel.check()?;
         if compaction.is_some() { context.reset(); }
@@ -117,9 +118,37 @@ fn run_loop(
             Err(error) => return Err(error),
         };
         let input_count = input.messages.len();
+        let mut emitted = false;
         let response = match on_text.as_deref_mut() {
-            Some(callback) => model.stream_cancellable(input.messages, input.tools, cancel, callback)?,
-            None => model.reply(input.messages, input.tools)?,
+            Some(callback) => model.stream_cancellable(input.messages, input.tools, cancel, &mut |text| {
+                if !text.is_empty() { emitted = true; }
+                callback(text);
+            }),
+            None => model.reply(input.messages, input.tools),
+        };
+        let response = match response {
+            Ok(response) => response,
+            Err(error) => {
+                cancel.check()?;
+                if recovered_context_limit || emitted || model.error_kind(&error) != crate::ModelErrorKind::ContextLimit {
+                    return Err(error);
+                }
+                recovered_context_limit = true;
+                let candidate = match context::compact_with_model(messages,compaction.as_ref(),model,context,budget,cancel) {
+                    Ok(candidate) => candidate,
+                    Err(reason) if reason == "No completed older turn to compact" => return Err(error),
+                    Err(reason) => return Err(reason),
+                };
+                let reduced = context::assembled_history(messages,Some(&candidate))?;
+                let reduced = context::with_memories(&reduced,memories);
+                let mut estimate = context::ContextUsage::default();
+                estimate.set_input_budget(context.input_budget());
+                budget.check(&reduced)?;
+                estimate.check_request(model,&reduced,tools)?;
+                *compaction = Some(candidate);
+                context.reset();
+                continue;
+            }
         };
         cancel.check()?;
         let usage = response.usage;
