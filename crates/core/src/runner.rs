@@ -35,7 +35,7 @@ pub fn run_with_context(
     budget: &context::ContextBudget,
     mut on_usage: impl FnMut(u64, Option<crate::TokenUsage>),
 ) -> Result<(), String> {
-    run_loop(session, model, tools, max_turns, budget, &mut on_usage, None, &crate::CancellationToken::default(), &mut [])
+    run_loop(session, model, tools, max_turns, budget, &mut on_usage, None, &crate::CancellationToken::default(), &mut [], &mut |_| Ok(()))
 }
 
 pub fn run_stream(
@@ -49,7 +49,7 @@ pub fn run_stream_cancellable(
     session: &mut Session, model: &mut impl Model, tools: &mut [Tool], max_turns: usize,
     budget: &context::ContextBudget, cancel: &crate::CancellationToken, mut on_text: impl FnMut(&str),
 ) -> Result<(), String> {
-    run_loop(session, model, tools, max_turns, budget, &mut |_, _| {}, Some(&mut on_text), cancel, &mut [])
+    run_loop(session, model, tools, max_turns, budget, &mut |_, _| {}, Some(&mut on_text), cancel, &mut [], &mut |_| Ok(()))
 }
 
 /// Host loads pinned facts from MemoryStore and supplies a snapshot for this run.
@@ -61,7 +61,7 @@ pub fn run_with_memories(
 ) -> Result<(), String> {
     session.usage.reset();
     let result = run_loop(session, model, tools, max_turns, budget,
-        &mut |_, _| {}, None, &crate::CancellationToken::default(), memories);
+        &mut |_, _| {}, None, &crate::CancellationToken::default(), memories, &mut |_| Ok(()));
     session.usage.reset();
     result
 }
@@ -74,8 +74,22 @@ pub fn run_stream_cancellable_with_memories(
 ) -> Result<(), String> {
     session.usage.reset();
     let result = run_loop(session, model, tools, max_turns, budget,
-        &mut |_, _| {}, Some(&mut on_text), cancel, memories);
+        &mut |_, _| {}, Some(&mut on_text), cancel, memories, &mut |_| Ok(()));
     session.usage.reset();
+    result
+}
+
+/// SessionManager supplies storage; standalone runner APIs use no-op checkpoints.
+pub(crate) fn run_managed(
+    session: &mut Session, model: &mut impl Model, tools: &mut [Tool], max_turns: usize,
+    budget: &context::ContextBudget, cancel: &crate::CancellationToken,
+    memories: Option<&[crate::Memory]>, on_text: Option<&mut dyn FnMut(&str)>,
+    checkpoint: &mut dyn FnMut(&Session) -> Result<(), String>,
+) -> Result<(), String> {
+    if memories.is_some() { session.usage.reset(); }
+    let result = run_loop(session, model, tools, max_turns, budget, &mut |_, _| {},
+        on_text, cancel, memories.unwrap_or(&[]), checkpoint);
+    if memories.is_some() { session.usage.reset(); }
     result
 }
 
@@ -85,34 +99,36 @@ fn run_loop(
     mut on_text: Option<&mut dyn FnMut(&str)>,
     cancel: &crate::CancellationToken,
     memories: &[crate::Memory],
+    checkpoint: &mut dyn FnMut(&Session) -> Result<(), String>,
 ) -> Result<(), String> {
-    let Session { messages, usage: context, compaction } = session;
+    crate::session::check_resolved(&session.messages)?;
     let mut recovered_context_limit = false;
     for _ in 0..max_turns {
         cancel.check()?;
-        if compaction.is_some() { context.reset(); }
-        let history = context::assembled_history(messages, compaction.as_ref())?;
+        if session.compaction.is_some() { session.usage.reset(); }
+        let history = context::assembled_history(&session.messages, session.compaction.as_ref())?;
         let request = context::with_memories(&history, memories);
         let input = context::assemble(&request, tools);
         let predicted = budget.check(input.messages)
-            .and_then(|_| context.check_request(model, input.messages, input.tools));
+            .and_then(|_| session.usage.check_request(model, input.messages, input.tools));
         let predicted = match predicted {
             Ok(predicted) => predicted,
             Err(error) if error.starts_with("Context character budget exceeded:")
                 || error.starts_with("Estimated input token budget exceeded:") => {
-                let candidate = match context::compact_with_model(messages, compaction.as_ref(), model, context, budget, cancel) {
+                let candidate = match context::compact_with_model(&session.messages, session.compaction.as_ref(), model, &session.usage, budget, cancel) {
                     Ok(candidate) => candidate,
                     Err(reason) if reason == "No completed older turn to compact" => return Err(error),
                     Err(reason) => return Err(reason),
                 };
-                let reduced = context::assembled_history(messages, Some(&candidate))?;
+                let reduced = context::assembled_history(&session.messages, Some(&candidate))?;
                 let reduced = context::with_memories(&reduced, memories);
                 let mut estimate = context::ContextUsage::default();
-                estimate.set_input_budget(context.input_budget());
+                estimate.set_input_budget(session.usage.input_budget());
                 budget.check(&reduced)?;
                 estimate.check_request(model, &reduced, tools)?;
-                *compaction = Some(candidate);
-                context.reset();
+                session.compaction = Some(candidate);
+                session.usage.reset();
+                checkpoint(session)?;
                 continue; // Summary generation consumed one model turn.
             }
             Err(error) => return Err(error),
@@ -134,19 +150,20 @@ fn run_loop(
                     return Err(error);
                 }
                 recovered_context_limit = true;
-                let candidate = match context::compact_with_model(messages,compaction.as_ref(),model,context,budget,cancel) {
+                let candidate = match context::compact_with_model(&session.messages,session.compaction.as_ref(),model,&session.usage,budget,cancel) {
                     Ok(candidate) => candidate,
                     Err(reason) if reason == "No completed older turn to compact" => return Err(error),
                     Err(reason) => return Err(reason),
                 };
-                let reduced = context::assembled_history(messages,Some(&candidate))?;
+                let reduced = context::assembled_history(&session.messages,Some(&candidate))?;
                 let reduced = context::with_memories(&reduced,memories);
                 let mut estimate = context::ContextUsage::default();
-                estimate.set_input_budget(context.input_budget());
+                estimate.set_input_budget(session.usage.input_budget());
                 budget.check(&reduced)?;
                 estimate.check_request(model,&reduced,tools)?;
-                *compaction = Some(candidate);
-                context.reset();
+                session.compaction = Some(candidate);
+                session.usage.reset();
+                checkpoint(session)?;
                 continue;
             }
         };
@@ -154,8 +171,8 @@ fn run_loop(
         let usage = response.usage;
         match response.reply {
             ModelReply::FinalAnswer(answer) => {
-                messages.push(Message::Assistant(answer));
-                context.record(usage, input_count + 1);
+                session.messages.push(Message::Assistant(answer));
+                session.usage.record(usage, input_count + 1);
                 on_usage(predicted, usage);
                 return Ok(());
             }
@@ -167,12 +184,13 @@ fn run_loop(
                     return Err("Invalid tool call batch".into());
                 }
                 for call in &calls {
-                    messages.push(Message::ToolCall {
+                    session.messages.push(Message::ToolCall {
                         id: call.id.clone(), name: call.name.clone(), arguments: call.arguments.clone(),
                     });
                 }
-                context.record(usage, input_count + calls.len());
+                session.usage.record(usage, input_count + calls.len());
                 on_usage(predicted, usage);
+                checkpoint(session)?; // Persist the whole batch intent before any side effect.
                 let mut fatal = None;
                 for call in calls {
                     let result = if let Some(error) = &fatal {
@@ -194,7 +212,8 @@ fn run_loop(
                         }
                     };
                     // Stopped batches still get one paired result for every call.
-                    messages.push(Message::ToolResult { id: call.id, name: call.name, result });
+                    session.messages.push(Message::ToolResult { id: call.id, name: call.name, result });
+                    checkpoint(session)?;
                 }
                 cancel.check()?;
                 if let Some(error) = fatal { return Err(format!("Fatal tool error: {error}")); }

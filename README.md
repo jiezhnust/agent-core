@@ -35,6 +35,10 @@ hosts/server           云端会话、工具与 HTTPS 服务 → core + model-ht
 
 ![Agent run sequence](docs/architecture/run-sequence.svg)
 
+The sequence includes saves for tool-batch intent, each tool result and accepted
+compaction updates. Save failures stop execution; unresolved calls after a crash
+require reconciliation and are never replayed automatically.
+
 流式文本已实现：协议适配层解析增量，core 通过回调交给宿主，完成后记录完整回复。现已支持每次回复多个流式工具调用，完成并校验后由 core 执行。
 
 下面单独展示代码依赖方向：
@@ -97,7 +101,7 @@ run(&mut session, &mut model, &tools, 4, &budget)?;
 
 系统指令由宿主提供，协议层转为 `role: "system"`，core 不内置业务提示词，也不保证模型一定遵循指令。
 
-宿主需要新会话时创建新的 `Session`。core 不保存全局会话，也不在调用间清空消息；`SessionManager` 可注入存储保存运行边界；鸿蒙宿主提供私有 JSON 文件存储与恢复，尚无上下文裁剪。
+宿主需要新会话时创建新的 `Session`。core 不保存全局会话，也不在调用间清空消息；`SessionManager` 可注入存储保存运行边界及工具/压缩检查点；鸿蒙宿主提供私有 JSON 文件存储与恢复，支持摘要压缩。
 
 演示使用预设模型响应与虚拟页面，不调用真实模型或手机。目的是先看清消息流；后续由宿主替换模型与工具实现，接入真实场景。
 
@@ -232,7 +236,7 @@ ID 仅在所属管理器生命周期内唯一，不能跨管理器混用，也�
 
 输入一行文字并回车发送，`/new` 开启独立会话，`/exit` 退出。当前为流式文字聊天，不配置工具；会话只在内存中，关闭窗口后不保留（桌面端尚未接入存储）。需要其他模型时可自行配置三个 `MODEL_*` 环境变量，直接运行 `cargo run -p agent-desktop --bin chat`。
 
-架构图中的会话管理已具备内存创建、查询与按 ID 运行；原始历史存于 `Session.messages`，用量状态仍由 `Session.usage` 持有。压缩记录已实现：将摘要与覆盖范围单独记录，不覆盖原始历史。存储接口已接入管理器的运行边界；鸿蒙文件后端和显式加载恢复已实现。图中的黄色虚线用于标识接口或预留能力；具体实现状态以代码和上述说明为准。
+架构图中的会话管理已具备内存创建、查询与按 ID 运行；原始历史存于 `Session.messages`，用量状态仍由 `Session.usage` 持有。压缩记录已实现：将摘要与覆盖范围单独记录，不覆盖原始历史。存储接口已接入运行边界和工具/压缩检查点；鸿蒙文件后端和显式加载恢复已实现。图中的黄色虚线用于标识接口或预留能力；具体实现状态以代码和上述说明为准。
 
 模型接入中的流式目标结构：HTTP 接入读取响应字节，共享 SSE 解析器拆出事件，模型协议适配层解释事件中的厂商 JSON，再转换为 core 的统一事件。SSE 解析不绑定 HTTP 客户端，也不放入 core；当前已接入文本流式链路。SVG 将三者并列为模型接入的内部组成，不增加运行数据流箭头。
 
@@ -395,8 +399,21 @@ the compaction alongside the full history.
 Runner coordinates execution and owns updates to the session. Context receives
 explicit history and compaction inputs from runner; it neither fetches sessions
 nor writes them. Model and tool implementations are injected by the host.
-SessionManager invokes the injected store at run boundaries, including after a
-run error. Cancellation, invalid calls, failed budget checks or model errors can
+SessionManager invokes the injected store before a run and at its end, including
+after a run error. Runner additionally checkpoints the full tool-call batch
+before executing its first tool, each individual result before the next tool,
+and every accepted compaction update before the next model request. A checkpoint
+save failure stops execution; the final boundary save is still attempted so
+in-memory progress is not silently discarded. These saves use the existing
+injected SessionStore; standalone runner functions have no persistence backend.
+
+A recorded call without a result has an unknown outcome after a crash. Both
+managed and standalone runs reject unresolved history instead of replaying the
+call or sending an incomplete interaction to the model. A human/host must
+reconcile actual device state first; automatic reconciliation is not implemented.
+This does not provide exactly-once effects: a crash can happen after execution
+but before saving its result. Durability and atomic replacement remain the
+store implementation's responsibility. Cancellation, invalid calls, failed budget checks or model errors can
 stop the flow; a failed compaction candidate does not replace the saved summary.
 Text callbacks deliver streaming output to the host (omitted from the diagram).
 Original history remains intact when summaries change the model request.

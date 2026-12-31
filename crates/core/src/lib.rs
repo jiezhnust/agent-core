@@ -10,6 +10,8 @@ pub mod model;
 pub mod runner;
 #[cfg(test)]
 mod recovery_tests;
+#[cfg(test)]
+mod checkpoint_tests;
 pub mod tool;
 
 pub use message::Message;

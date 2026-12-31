@@ -14,9 +14,26 @@ impl Session {
     }
 }
 
+
+/// A recorded call without a result may already have executed before a crash.
+pub(crate) fn check_resolved(messages: &[Message]) -> Result<(), String> {
+    let mut pending = std::collections::HashSet::new();
+    for message in messages {
+        match message {
+            Message::ToolCall {id,..} => { pending.insert(id); }
+            Message::ToolResult {id,..} => { pending.remove(id); }
+            _ => {}
+        }
+    }
+    if !pending.is_empty() {
+        return Err("Unresolved tool calls: outcome unknown; reconcile device state before continuing; automatic replay is disabled".into());
+    }
+    Ok(())
+}
+
 /// 会话持久化契约，由宿主实现文件、数据库等存储。
 /// key 由调用方提供，独立于进程内 SessionId。
-/// 核心不规定序列化格式；SessionManager 在运行边界调用 save。
+/// 核心不规定序列化格式；SessionManager 在运行边界、工具意图/结果和压缩更新处调用 save。
 pub trait SessionStore {
     /// 保存完整消息历史。失败时返回错误，不修改内存中的会话。
     fn save(&mut self, key: &str, session: &Session) -> Result<(), String>;
@@ -35,7 +52,7 @@ struct ManagedSession {
     session: Session,
 }
 
-/// 可选注入存储的会话管理器；在运行边界保存，可通过 restore_session 加载。
+/// 可选注入存储的会话管理器；在运行边界及工具/压缩检查点保存，可通过 restore_session 加载。
 #[derive(Default)]
 pub struct SessionManager {
     next_id: u64,
@@ -96,11 +113,20 @@ impl SessionManager {
     }
 
     fn run_saved(&mut self, id: SessionId, input: &str,
-        run: impl FnOnce(&mut Session) -> Result<(), String>) -> Result<(), String> {
+        run: impl FnOnce(&mut Session, &mut dyn FnMut(&Session) -> Result<(), String>) -> Result<(), String>) -> Result<(), String> {
         let entry = self.sessions.get_mut(&id).ok_or("Session not found")?;
+        check_resolved(&entry.session.messages)?;
         entry.session.messages.push(Message::User(input.into()));
         Self::save(&mut self.store, entry)?;
-        let result = run(&mut entry.session);
+        let key = entry.key.clone();
+        let store = &mut self.store;
+        let mut checkpoint = |session: &Session| {
+            if let Some(store) = store {
+                store.save(&key, session).map_err(|error| format!("Session save failed: {error}"))?;
+            }
+            Ok(())
+        };
+        let result = run(&mut entry.session, &mut checkpoint);
         // Save retained history even after model errors, cancellation or turn limits.
         match Self::save(&mut self.store, entry) {
             Ok(()) => result,
@@ -114,9 +140,9 @@ impl SessionManager {
     pub fn run_stream(
         &mut self, id: SessionId, input: &str, model: &mut impl crate::Model,
         tools: &mut [crate::Tool], max_turns: usize, budget: &crate::context::ContextBudget,
-        on_text: impl FnMut(&str),
+        mut on_text: impl FnMut(&str),
     ) -> Result<(), String> {
-        self.run_saved(id, input, |session| crate::run_stream(session, model, tools, max_turns, budget, on_text))
+        self.run_saved(id, input, |session, checkpoint| crate::runner::run_managed(session, model, tools, max_turns, budget, &crate::CancellationToken::default(), None, Some(&mut on_text), checkpoint))
     }
 
     pub fn get_session(&self, id: SessionId) -> Option<&Session> {
@@ -126,21 +152,21 @@ impl SessionManager {
     pub fn run_stream_cancellable(
         &mut self, id: SessionId, input: &str, model: &mut impl crate::Model,
         tools: &mut [crate::Tool], max_turns: usize, budget: &crate::context::ContextBudget,
-        cancel: &crate::CancellationToken, on_text: impl FnMut(&str),
+        cancel: &crate::CancellationToken, mut on_text: impl FnMut(&str),
     ) -> Result<(), String> {
         cancel.check()?;
-        self.run_saved(id, input, |session| crate::run_stream_cancellable(session, model, tools, max_turns, budget, cancel, on_text))
+        self.run_saved(id, input, |session, checkpoint| crate::runner::run_managed(session, model, tools, max_turns, budget, cancel, None, Some(&mut on_text), checkpoint))
     }
 
     /// Load memory in the host; save only original session messages at checkpoints.
     pub fn run_stream_cancellable_with_memories(
         &mut self, id: SessionId, input: &str, model: &mut impl crate::Model,
         tools: &mut [crate::Tool], max_turns: usize, budget: &crate::context::ContextBudget,
-        cancel: &crate::CancellationToken, memories: &[crate::Memory], on_text: impl FnMut(&str),
+        cancel: &crate::CancellationToken, memories: &[crate::Memory], mut on_text: impl FnMut(&str),
     ) -> Result<(), String> {
         cancel.check()?;
-        self.run_saved(id, input, |session| crate::run_stream_cancellable_with_memories(
-            session, model, tools, max_turns, budget, cancel, memories, on_text))
+        self.run_saved(id, input, |session, checkpoint| crate::runner::run_managed(
+            session, model, tools, max_turns, budget, cancel, Some(memories), Some(&mut on_text), checkpoint))
     }
 
     /// 追加本次输入并复用底层循环。失败时也保留已产生的消息与用量。
@@ -154,7 +180,7 @@ impl SessionManager {
         max_turns: usize,
         budget: &crate::context::ContextBudget,
     ) -> Result<(), String> {
-        self.run_saved(id, input, |session| crate::run(session, model, tools, max_turns, budget))
+        self.run_saved(id, input, |session, checkpoint| crate::runner::run_managed(session, model, tools, max_turns, budget, &crate::CancellationToken::default(), None, None, checkpoint))
     }
 }
 
@@ -298,9 +324,10 @@ mod store_tests {
         let mut tools = [Tool { name:"read", description:"read", execute: Box::new(|_: &str| Ok("result".into()))}];
         assert_eq!(manager.run(id, "hello", &mut Call, &mut tools, 1, &budget()).unwrap_err(), "Model turn limit reached");
         let state = state.lock().unwrap();
-        assert_eq!(state.snapshots.len(), 2);
-        assert_eq!(state.snapshots[1].1.len(), 4);
-        assert!(state.snapshots[1].1.last().unwrap().contains("ToolResult"));
+        assert_eq!(state.snapshots.len(), 4);
+        assert_eq!(state.snapshots[1].1.len(), 3);
+        assert!(state.snapshots[1].1.last().unwrap().contains("ToolCall"));
+        assert!(state.snapshots[2].1.last().unwrap().contains("ToolResult"));
     }
 }
 
